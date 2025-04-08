@@ -1,2 +1,6 @@
-package org.example.clouddbplatform.entites;public enum DatabaseType {
+package org.example.clouddbplatform.entites;
+
+public enum DatabaseType {
+    MYSQL, POSTGRESQL, MONGODB
+
 }

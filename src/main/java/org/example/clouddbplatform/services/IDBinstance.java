@@ -1,2 +1,15 @@
-package org.example.clouddbplatform.services;public interface IDBinstance {
+package org.example.clouddbplatform.services;
+
+
+import org.example.clouddbplatform.entites.DBinstance;
+
+import java.util.List;
+import java.util.Optional;
+
+public interface IDBinstance {
+    DBinstance provision(DBinstance dbInstance); // Create
+    List<DBinstance> getAllInstances();          // Read All
+    Optional<DBinstance> getInstanceById(Long id); // Read One
+    DBinstance updateInstance(Long id, DBinstance updatedInstance); // Update
+    void deleteInstance(Long id);               // Delete
 }

@@ -1,2 +1,5 @@
-package org.example.clouddbplatform.entites;public enum UserRole {
+package org.example.clouddbplatform.entites;
+
+public enum UserRole {
+    ADMIN, CLIENT
 }
