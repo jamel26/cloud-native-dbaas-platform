@@ -2,7 +2,13 @@ package org.example.clouddbplatform.Repositories;
 
 import org.example.clouddbplatform.entites.UsageRecord;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.stereotype.Repository;
 
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Optional;
+
+@Repository
 public interface UsageRecordRepository extends JpaRepository<UsageRecord, Long> {
 
 }

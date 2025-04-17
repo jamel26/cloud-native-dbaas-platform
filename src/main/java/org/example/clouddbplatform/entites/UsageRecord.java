@@ -2,7 +2,6 @@ package org.example.clouddbplatform.entites;
 
 import jakarta.persistence.*;
 import lombok.*;
-
 import java.time.LocalDateTime;
 
 @Getter
@@ -16,11 +15,71 @@ public class UsageRecord {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    private double cpuUsage;
-    private int storageUsed;
+    @Column(name = "cpu_usage")
+    private Double cpuUsage; // CPU cores
+
+    @Column(name = "ram_usage")
+    private Long ramUsage; // Bytes
+
+    @Column(name = "storage_usage")
+    private Long storageUsage; // Bytes
+
+    @Column(name = "timestamp")
     private LocalDateTime timestamp;
 
     @ManyToOne
-    @JoinColumn(name = "dbinstance_id")
-    private DBinstance database;
+    @JoinColumn(name = "dbinstance_id", nullable = false)
+    DBinstance database;
+
+    // Getters and Setters
+
+
+    public Long getId() {
+        return id;
+    }
+
+    public void setId(Long id) {
+        this.id = id;
+    }
+
+
+    public Double getCpuUsage() {
+        return cpuUsage;
+    }
+
+    public void setCpuUsage(Double cpuUsage) {
+        this.cpuUsage = cpuUsage;
+    }
+
+    public Long getRamUsage() {
+        return ramUsage;
+    }
+
+    public void setRamUsage(Long ramUsage) {
+        this.ramUsage = ramUsage;
+    }
+
+    public Long getStorageUsage() {
+        return storageUsage;
+    }
+
+    public void setStorageUsage(Long storageUsage) {
+        this.storageUsage = storageUsage;
+    }
+
+    public LocalDateTime getTimestamp() {
+        return timestamp;
+    }
+
+    public void setTimestamp(LocalDateTime timestamp) {
+        this.timestamp = timestamp;
+    }
+    public void setDatabase(DBinstance database) {
+        this.database = database;
+    }
+    public DBinstance getDatabase() {
+        return database;
+    }
+
+
 }
