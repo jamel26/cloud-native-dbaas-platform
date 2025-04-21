@@ -10,18 +10,18 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
-import org.example.clouddbplatform.entites.DBinstance;
+
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.List;
 @Service
 public class UsageRecordService {
+
     @Autowired
     DBinstanceService dbInstanceService;
     @Autowired
     UsageRecordRepository usageRecordRepository;
-
 
     @Autowired
     private RestTemplate restTemplate;
@@ -35,7 +35,13 @@ public class UsageRecordService {
         for (DBinstance instance : instances) {
             UsageRecord record = new UsageRecord();
             record.setDatabase(instance);
+            record.setCpuUsage(fetchCpuUsage(instance));
+            record.setRamUsage(fetchRamUsage(instance));
+            record.setStorageUsage(fetchStorageUsage(instance));
+            record.setStorageUsed(fetchStorageUsed(instance)); // Add this
             record.setTimestamp(LocalDateTime.now());
+
+
 
             // CPU Usage
             String cpuQuery = String.format("sum(rate(container_cpu_usage_seconds_total{pod=~\"%s.*\", namespace=\"default\"}[5m]))", instance.getName());
@@ -76,7 +82,25 @@ public class UsageRecordService {
     }
 
 
+    private double fetchCpuUsage(DBinstance instance) {
+        // TODO: Query Prometheus
+        return 0.0; // Placeholder
+    }
 
+    private long fetchRamUsage(DBinstance instance) {
+        // TODO: Query Prometheus
+        return (long) 0.0; // Placeholder
+    }
+
+    private long fetchStorageUsage(DBinstance instance) {
+        // TODO: Query Prometheus
+        return (long) 0.0; // Placeholder
+    }
+
+    private double fetchStorageUsed(DBinstance instance) {
+        // TODO: Query Prometheus for storage used
+        return 10.0; // Dummy value for testing
+    }
 
 
 }

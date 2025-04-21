@@ -4,8 +4,7 @@ import jakarta.persistence.*;
 import lombok.*;
 import java.time.LocalDateTime;
 
-@Getter
-@Setter
+
 @NoArgsConstructor
 @AllArgsConstructor
 @Entity
@@ -26,6 +25,8 @@ public class UsageRecord {
 
     @Column(name = "timestamp")
     private LocalDateTime timestamp;
+
+    private double storageUsed;
 
     @ManyToOne
     @JoinColumn(name = "dbinstance_id", nullable = false)
@@ -80,6 +81,8 @@ public class UsageRecord {
     public DBinstance getDatabase() {
         return database;
     }
+    public double getStorageUsed() { return storageUsed; }
+    public void setStorageUsed(double storageUsed) { this.storageUsed = storageUsed; }
 
 
 }

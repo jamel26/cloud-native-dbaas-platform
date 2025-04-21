@@ -5,6 +5,7 @@ import lombok.RequiredArgsConstructor;
 import org.example.clouddbplatform.Repositories.DatabaseInstanceRepository;
 import org.example.clouddbplatform.entites.DBinstance;
 import org.example.clouddbplatform.entites.DatabaseStatus;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.io.File;
@@ -13,10 +14,9 @@ import java.util.List;
 import java.util.Optional;
 
 @Service
-@AllArgsConstructor
 public class DBinstanceService implements IDBinstance {
-
-    private DatabaseInstanceRepository repository;
+    @Autowired
+    DatabaseInstanceRepository repository;
     @Override
     public DBinstance provision(DBinstance dbInstance) {
         // Validate required fields
@@ -45,7 +45,8 @@ public class DBinstanceService implements IDBinstance {
     }
 
     @Override
-    public List<DBinstance> getAllInstances() {
+    public List<DBinstance> getAllInstances()
+    {
         return repository.findAll();
     }
 
