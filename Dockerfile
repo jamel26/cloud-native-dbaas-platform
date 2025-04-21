@@ -6,7 +6,7 @@ RUN apt-get update && apt-get install -y wget unzip && \
     rm terraform_1.9.7_linux_amd64.zip && \
     apt-get clean
 WORKDIR /app
-COPY cloudDBplatform/target/clouddbplatform-0.0.1-SNAPSHOT.jar app.jar
+COPY target/clouddbplatform-0.0.1-SNAPSHOT.jar app.jar
 COPY terraform/ terraform/
 EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "app.jar"]
