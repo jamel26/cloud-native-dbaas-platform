@@ -10,6 +10,7 @@ import java.util.Optional;
 
 @Repository
 public interface UsageRecordRepository extends JpaRepository<UsageRecord, Long> {
+    List<UsageRecord> findByDatabase_Name(String name);
 
 }
 

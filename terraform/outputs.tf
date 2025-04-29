@@ -5,7 +5,7 @@ output "db_service_endpoint" {
 
 output "external_endpoint" {
   description = "External endpoint for the database (if exposed)"
-  value       = var.expose_external ? "192.168.204.153:${var.node_port}" : null
+  value       = var.expose_external ? "192.168.204.153:${kubernetes_service.db.spec[0].port[0].node_port}" : null
 }
 
 output "pvc_name" {

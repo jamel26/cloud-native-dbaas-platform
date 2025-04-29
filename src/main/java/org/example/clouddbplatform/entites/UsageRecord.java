@@ -26,7 +26,8 @@ public class UsageRecord {
     @Column(name = "timestamp")
     private LocalDateTime timestamp;
 
-    private double storageUsed;
+    @Column(name = "storage_used", nullable = false)
+    private Long storageUsed = 0L;
 
     @ManyToOne
     @JoinColumn(name = "dbinstance_id", nullable = false)
@@ -82,7 +83,8 @@ public class UsageRecord {
         return database;
     }
     public double getStorageUsed() { return storageUsed; }
-    public void setStorageUsed(double storageUsed) { this.storageUsed = storageUsed; }
+    public void setStorageUsed(long storageUsed) { this.storageUsed = storageUsed; }
+
 
 
 }

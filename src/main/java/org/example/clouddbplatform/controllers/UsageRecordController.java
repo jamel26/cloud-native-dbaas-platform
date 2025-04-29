@@ -24,6 +24,10 @@ public class UsageRecordController {
         List<UsageRecord> records = usageRecordService.getAllUsageRecords();
         return ResponseEntity.ok(records);
     }
+    @GetMapping("/instance/{name}")
+    public List<UsageRecord> getRecordsByInstanceName(@PathVariable String name) {
+        return usageRecordService.getRecordsByInstanceName(name);
+    }
 
 
 
