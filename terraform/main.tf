@@ -8,7 +8,7 @@ terraform {
 }
 
 provider "kubernetes" {
-  config_path = "/home/jamel/.kube/config"
+  config_path = "/app/kubeconfig"
 }
 
 resource "kubernetes_persistent_volume_claim" "db_pvc" {
