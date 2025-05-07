@@ -1,6 +1,12 @@
 package org.example.clouddbplatform.entites;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonManagedReference;
 import jakarta.persistence.*;
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -10,17 +16,21 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 
-@Setter
-@Getter
+
 @NoArgsConstructor
 @AllArgsConstructor
 @Entity
+@JsonIgnoreProperties(ignoreUnknown = true)
+@JsonInclude(JsonInclude.Include.NON_NULL)
 public class DBinstance {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Integer idDBinstance;
+    @NotNull
+    @NotEmpty
     private String name;
 
+    @NotNull @NotEmpty
     @Enumerated(EnumType.STRING)
     private DatabaseType type;
 
@@ -29,7 +39,9 @@ public class DBinstance {
 
     private int storageSize;
     private int replicaCount;
+    @NotNull @NotEmpty
     private String dbUsername;
+    @NotNull @NotEmpty
     private String dbPassword;
     private boolean backupEnabled;
     private String firewallIp;
@@ -39,6 +51,8 @@ public class DBinstance {
 
     private LocalDateTime createdAt;
 
+    private String externalEndpoint;
+    private String connectionString;
     // === RELATIONSHIPS ===
 
     @ManyToOne
@@ -53,8 +67,10 @@ public class DBinstance {
     )
     private List<Tag> tags;
 
-    @OneToMany(mappedBy = "database", cascade = CascadeType.ALL)
+    @OneToMany(mappedBy = "database", fetch = FetchType.LAZY)
+    @JsonManagedReference
     private List<UsageRecord> usageRecords;
+
     // --- Getters and Setters ---
 
     public Integer getIdDBinstance() {
@@ -151,6 +167,21 @@ public class DBinstance {
 
     public void setCreatedAt(LocalDateTime createdAt) {
         this.createdAt = createdAt;
+    }
+    public String getExternalEndpoint() {
+        return externalEndpoint;
+    }
+
+    public void setExternalEndpoint(String externalEndpoint) {
+        this.externalEndpoint = externalEndpoint;
+    }
+
+    public String getConnectionString() {
+        return connectionString;
+    }
+
+    public void setConnectionString(String connectionString) {
+        this.connectionString = connectionString;
     }
 
 }

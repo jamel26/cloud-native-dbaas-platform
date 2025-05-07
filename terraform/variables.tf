@@ -1,69 +1,63 @@
 variable "db_name" {
-  description = "Name of the database"
+  description = "The name of the database instance"
   type        = string
 }
 
 variable "db_type" {
-  description = "Database type (MYSQL or POSTGRES)"
+  description = "The type of the database (e.g., postgresql, mysql)"
   type        = string
-  validation {
-    condition     = contains(["MYSQL", "POSTGRES"], var.db_type)
-    error_message = "db_type must be MYSQL or POSTGRES"
-  }
 }
 
 variable "db_username" {
-  description = "Database username"
+  description = "The username for the database"
   type        = string
-  default     = "admin"
 }
 
 variable "db_password" {
-  description = "Database password"
+  description = "The password for the database"
   type        = string
   sensitive   = true
 }
 
 variable "storage_size" {
-  description = "Storage size in GiB"
+  description = "The storage size for the PVC in GiB"
   type        = number
-  default     = 10
 }
 
 variable "replica_count" {
-  description = "Number of replicas"
+  description = "Number of replicas for the deployment"
   type        = number
   default     = 1
 }
 
 variable "availability_zone" {
-  description = "Availability zone for node affinity"
+  description = "The availability zone for the resources"
   type        = string
   default     = ""
 }
 
 variable "backup_enabled" {
-  description = "Enable backups"
+  description = "Whether backups are enabled"
   type        = bool
   default     = false
 }
 
-variable "firewall_ip" {
-  description = "Firewall IP for access control"
-  type        = string
-  default     = ""
-}
-
 variable "storage_class" {
-  description = "Storage class for PVC"
+  description = "The storage class for the PVC"
   type        = string
   default     = "standard"
 }
 
 variable "expose_external" {
-  description = "Expose database externally via NodePort"
+  description = "Whether to expose the service externally via NodePort"
   type        = bool
-  default     = false
+  default     = true
+}
+
+variable "firewall_ip" {
+  description = "IP range for firewall rules"
+  type        = string
+  default     = ""
 }
 
 variable "node_port" {

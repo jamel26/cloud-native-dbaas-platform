@@ -1,5 +1,6 @@
 package org.example.clouddbplatform.entites;
 
+import com.fasterxml.jackson.annotation.JsonBackReference;
 import jakarta.persistence.*;
 import lombok.*;
 
@@ -21,6 +22,7 @@ public class Tag {
     private String value;
 
     @ManyToMany(mappedBy = "tags")
+    @JsonBackReference
     private List<DBinstance> taggedDatabases;
     // Getters
     public Long getId() {

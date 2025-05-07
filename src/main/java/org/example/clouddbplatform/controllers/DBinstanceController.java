@@ -1,20 +1,27 @@
 package org.example.clouddbplatform.controllers;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.validation.Valid;
 import lombok.AllArgsConstructor;
+import lombok.SneakyThrows;
 import org.example.clouddbplatform.dto.DBinstanceResponseDTO;
 import org.example.clouddbplatform.entites.DBinstance;
 import org.example.clouddbplatform.services.DBinstanceService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+
 
 @RestController
 @AllArgsConstructor
@@ -24,11 +31,24 @@ public class DBinstanceController {
     private DBinstanceService service;
     @Autowired
     private ObjectMapper objectMapper;
+    private static final Logger logger = LoggerFactory.getLogger(DBinstanceController.class);
     // 🔹 Provision (Create)
+
     @PostMapping("/provision")
-    public ResponseEntity<DBinstance> provisionInstance(@RequestBody DBinstance dbinstance) {
-        DBinstance created = service.provision(dbinstance);
-        return ResponseEntity.ok(created);
+    public ResponseEntity<?> provisionInstance(@Valid @RequestBody DBinstance dbinstance) {
+        logger.info("Provisioning DBinstance: name={}, type={}, replicaCount={}",
+                dbinstance.getName(), dbinstance.getType(), dbinstance.getReplicaCount());
+        try {
+            DBinstance created = service.provision(dbinstance);
+            return ResponseEntity.status(HttpStatus.CREATED).body(created);
+        } catch (IllegalArgumentException e) {
+            logger.warn("Invalid input: {}", e.getMessage());
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Map.of("error", e.getMessage()));
+        } catch (IOException | RuntimeException e) {
+            logger.error("Provisioning failed: {}", e.getMessage(), e);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(Map.of("error", "Failed to provision database: " + e.getMessage()));
+        }
     }
     // 🔹 Read All
     @GetMapping("/getAllInstances")

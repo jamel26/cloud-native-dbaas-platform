@@ -1,32 +1,41 @@
 package org.example.clouddbplatform.services;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import lombok.AllArgsConstructor;
-import lombok.RequiredArgsConstructor;
 import org.example.clouddbplatform.Repositories.DatabaseInstanceRepository;
 import org.example.clouddbplatform.entites.DBinstance;
 import org.example.clouddbplatform.entites.DatabaseStatus;
+import org.example.clouddbplatform.entites.DatabaseType;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.time.LocalDateTime;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
+import java.util.*;
+import java.util.regex.Pattern;
 
 @Service
 public class DBinstanceService implements IDBinstance {
+    private static final Pattern IP_CIDR_PATTERN = Pattern.compile("^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])(/([0-9]|[1-2][0-9]|3[0-2]))?$");
+    private static final Logger logger = LoggerFactory.getLogger(DBinstanceService.class);
+    private static final String TERRAFORM_DIR = "/app/terraform";
+    private static final String INSTANCES_DIR = "/app/terraform/instances";
+    private static final String KUBECONFIG_PATH = "/app/kubeconfig/config";
+
     @Autowired
     DatabaseInstanceRepository repository;
+
     @Autowired
     ObjectMapper objectMapper;
+
     @Override
-    public DBinstance provision(DBinstance dbInstance) {
-        // Validate required fields
+    public DBinstance provision(DBinstance dbInstance) throws IOException {
         if (dbInstance.getName() == null || dbInstance.getName().isEmpty()) {
             throw new IllegalArgumentException("Database name is required");
         }
@@ -39,21 +48,93 @@ public class DBinstanceService implements IDBinstance {
         if (dbInstance.getDbPassword() == null || dbInstance.getDbPassword().isEmpty()) {
             throw new IllegalArgumentException("Database password is required");
         }
+        if (dbInstance.getReplicaCount() < 1) {
+            throw new IllegalArgumentException("Replica count must be at least 1");
+        }
+        if (dbInstance.getFirewallIp() != null && !dbInstance.getFirewallIp().isEmpty() && !IP_CIDR_PATTERN.matcher(dbInstance.getFirewallIp()).matches()) {
+            throw new IllegalArgumentException("Invalid firewall_ip format. Must be a valid IP or CIDR (e.g., 192.168.1.0/24)");
+        }
+        if (repository.findByName(dbInstance.getName()).isPresent()) {
+            throw new IllegalArgumentException("Database name already exists: " + dbInstance.getName());
+        }
 
-        // Set initial values
         dbInstance.setStatus(DatabaseStatus.PENDING);
         dbInstance.setCreatedAt(LocalDateTime.now());
+        logger.info("Provisioning DBinstance: name={}, type={}, replicaCount={}, firewallIp={}",
+                dbInstance.getName(), dbInstance.getType(), dbInstance.getReplicaCount(),
+                dbInstance.getFirewallIp() != null ? dbInstance.getFirewallIp() : "none");
+
         DBinstance savedInstance = repository.save(dbInstance);
-        // Provision the database using Terraform
-        provisionDatabaseWithTerraform(savedInstance);
-        // Update status to ACTIVE
-        savedInstance.setStatus(DatabaseStatus.ACTIVE);
-        return repository.save(savedInstance);
+
+        try {
+            // Prepare variables for Terraform
+            Map<String, String> variables = new HashMap<>();
+            variables.put("db_name", savedInstance.getName());
+            variables.put("db_type", savedInstance.getType().toString().toLowerCase());
+            variables.put("db_username", savedInstance.getDbUsername());
+            variables.put("db_password", savedInstance.getDbPassword());
+            variables.put("storage_size", String.valueOf(savedInstance.getStorageSize()));
+            variables.put("replica_count", String.valueOf(savedInstance.getReplicaCount()));
+            variables.put("availability_zone", savedInstance.getAvailabilityZone().toString().toLowerCase());
+            variables.put("backup_enabled", String.valueOf(savedInstance.isBackupEnabled()));
+            variables.put("storage_class", "standard");
+            variables.put("expose_external", "true");
+            variables.put("firewall_ip", Optional.ofNullable(savedInstance.getFirewallIp()).orElse(""));
+            variables.put("node_port", "0");
+
+            // Call provisionDatabaseWithTerraform with correct parameters
+            provisionDatabaseWithTerraform(String.valueOf(savedInstance.getIdDBinstance()), variables);
+
+            // Set external endpoint and connection string
+            String instanceDir = INSTANCES_DIR + "/" + savedInstance.getIdDBinstance();
+            String outputJson = runTerraformCommandWithOutput(
+                    new String[]{"terraform", "output", "-json"},
+                    new File(instanceDir),
+                    "Terraform output"
+            );
+            logger.debug("Terraform output: {}", outputJson);
+
+            Map<String, Map<String, String>> outputs = objectMapper.readValue(outputJson, Map.class);
+            String nodePort = outputs.get("node_port") != null ? outputs.get("node_port").get("value") : null;
+            if (nodePort == null) {
+                logger.warn("NodePort not found in Terraform output, using default");
+                nodePort = savedInstance.getType().equals(DatabaseType.POSTGRESQL) ? "30432" : "30306";
+            }
+
+            ProcessBuilder pbNode = new ProcessBuilder(
+                    "kubectl", "--kubeconfig=" + KUBECONFIG_PATH, "get", "nodes",
+                    "-o", "jsonpath='{.items[0].status.addresses[0].address}'"
+            );
+            Process process = pbNode.start();
+            String nodeIp = new String(process.getInputStream().readAllBytes()).trim().replace("'", "");
+            int exitCode = process.waitFor();
+
+            if (exitCode != 0 || nodeIp.isEmpty()) {
+                logger.warn("Could not get node IP, using localhost");
+                nodeIp = "localhost";
+            }
+
+            String externalEndpoint = nodeIp + ":" + nodePort;
+            logger.info("Setting external endpoint to: {}", externalEndpoint);
+
+            savedInstance.setExternalEndpoint(externalEndpoint);
+            String connStr = savedInstance.getType().equals(DatabaseType.POSTGRESQL) ?
+                    String.format("psql -h %s -U %s -d %s", nodeIp, savedInstance.getDbUsername(), savedInstance.getName()) :
+                    String.format("mysql -h %s -u %s -p%s %s", nodeIp, savedInstance.getDbUsername(), savedInstance.getDbPassword(), savedInstance.getName());
+            savedInstance.setConnectionString(connStr);
+
+            savedInstance.setStatus(DatabaseStatus.ACTIVE);
+            return repository.save(savedInstance);
+        } catch (Exception e) {
+            logger.error("Provisioning failed for instance: {}. Rolling back database record: {}",
+                    dbInstance.getName(), e.getMessage(), e);
+            repository.delete(savedInstance);
+            throw new RuntimeException("Failed to provision database instance: " + e.getMessage(), e);
+        }
     }
 
     @Override
-    public List<DBinstance> getAllInstances()
-    {
+    public List<DBinstance> getAllInstances() {
         return repository.findAll();
     }
 
@@ -65,7 +146,11 @@ public class DBinstanceService implements IDBinstance {
     @Override
     public DBinstance updateInstance(Long id, DBinstance updatedInstance) {
         return repository.findById(id).map(db -> {
-            // Validate updated fields
+            String instanceDir = INSTANCES_DIR + "/" + id;
+            if (!Files.exists(Paths.get(instanceDir))) {
+                throw new RuntimeException("Terraform state directory not found for instance: " + id);
+            }
+
             if (updatedInstance.getName() != null && !updatedInstance.getName().isEmpty()) {
                 db.setName(updatedInstance.getName());
             }
@@ -93,13 +178,8 @@ public class DBinstanceService implements IDBinstance {
             }
             db.setStatus(DatabaseStatus.PENDING);
 
-            // Save to DB before Terraform
             DBinstance savedInstance = repository.save(db);
-
-            // Update infrastructure with Terraform
             updateDatabaseWithTerraform(savedInstance);
-
-            // Set status to ACTIVE
             savedInstance.setStatus(DatabaseStatus.ACTIVE);
             return repository.save(savedInstance);
         }).orElseThrow(() -> new RuntimeException("DBInstance not found with id " + id));
@@ -109,127 +189,227 @@ public class DBinstanceService implements IDBinstance {
     public void deleteInstance(Long id) {
         DBinstance dbInstance = repository.findById(id)
                 .orElseThrow(() -> new RuntimeException("DBInstance not found with id " + id));
-
-        // Set status to DELETING
         dbInstance.setStatus(DatabaseStatus.DELETED);
         repository.save(dbInstance);
-
-        // Destroy infrastructure with Terraform
-        deleteDatabaseWithTerraform(dbInstance);
-
-        // Delete from repository
+        try {
+            deleteDatabaseWithTerraform(dbInstance);
+        } catch (Exception e) {
+            logger.warn("Failed to destroy Terraform resources for instance: {}. Continuing with deletion: {}",
+                    dbInstance.getName(), e.getMessage(), e);
+        }
         repository.deleteById(id);
     }
-    private void provisionDatabaseWithTerraform(DBinstance dbInstance) {
+
+    public void provisionDatabaseWithTerraform(String id, Map<String, String> variables) {
         try {
-            System.out.println("Starting Terraform provisioning for " + dbInstance.getName());
-            String instanceDir = "/app/terraform/instances/" + dbInstance.getIdDBinstance();
-            new File(instanceDir).mkdirs();
+            String instanceDir = INSTANCES_DIR + "/" + id;
+            File dir = new File(instanceDir);
+
+            if (!dir.exists()) {
+                logger.debug("Creating directory: {}", instanceDir);
+                boolean created = dir.mkdirs();
+                if (!created) {
+                    logger.error("Failed to create directory: {}", instanceDir);
+                    throw new RuntimeException("Directory creation failed");
+                }
+            }
+
+            logger.debug("Copying Terraform files to: {}", instanceDir);
+            copyTerraformFiles(instanceDir);
+
+            Map<String, String> env = new HashMap<>();
+            env.put("KUBECONFIG", KUBECONFIG_PATH);
+
+            logger.debug("Running terraform init in: {}", instanceDir);
             ProcessBuilder initPb = new ProcessBuilder("terraform", "init", "-backend=false");
-            initPb.directory(new File(instanceDir));
-            initPb.inheritIO();
+            initPb.directory(dir);
+            initPb.environment().putAll(env);
             Process initProcess = initPb.start();
             int initExitCode = initProcess.waitFor();
             if (initExitCode != 0) {
-                throw new RuntimeException("Terraform init failed with exit code: " + initExitCode);
+                logger.error("terraform init failed with exit code: {}", initExitCode);
+                throw new RuntimeException("Terraform init failed");
             }
-            // Copy Terraform files
-            Files.copy(Paths.get("/app/terraform/main.tf"), Paths.get(instanceDir + "/main.tf"), StandardCopyOption.REPLACE_EXISTING);
-            Files.copy(Paths.get("/app/terraform/variables.tf"), Paths.get(instanceDir + "/variables.tf"), StandardCopyOption.REPLACE_EXISTING);
-            Files.copy(Paths.get("/app/terraform/outputs.tf"), Paths.get(instanceDir + "/outputs.tf"), StandardCopyOption.REPLACE_EXISTING);
-            ProcessBuilder applyPb = new ProcessBuilder(
-                    "terraform", "apply", "-auto-approve",
-                    "-var", "db_name=" + dbInstance.getName(),
-                    "-var", "db_type=" + dbInstance.getType().toString(),
-                    "-var", "db_username=" + dbInstance.getDbUsername(),
-                    "-var", "db_password=" + dbInstance.getDbPassword(),
-                    "-var", "storage_size=" + dbInstance.getStorageSize(),
-                    "-var", "replica_count=" + dbInstance.getReplicaCount(),
-                    "-var", "availability_zone=" + (dbInstance.getAvailabilityZone() != null ? dbInstance.getAvailabilityZone().toString() : ""),
-                    "-var", "backup_enabled=" + dbInstance.isBackupEnabled(),
-                    "-var", "storage_class=standard",
-                    "-var", "expose_external=true",
-                    "-var", "firewall_ip=" + (dbInstance.getFirewallIp() != null ? dbInstance.getFirewallIp() : "")
-            );
-            applyPb.directory(new File(instanceDir));
-            applyPb.inheritIO();
+
+            List<String> applyCommand = new ArrayList<>();
+            applyCommand.add("terraform");
+            applyCommand.add("apply");
+            applyCommand.add("-auto-approve");
+            for (Map.Entry<String, String> entry : variables.entrySet()) {
+                applyCommand.add("-var");
+                applyCommand.add(entry.getKey() + "=" + entry.getValue());
+            }
+
+            logger.debug("Running terraform apply with command: {}", applyCommand);
+            ProcessBuilder applyPb = new ProcessBuilder(applyCommand);
+            applyPb.directory(dir);
+            applyPb.environment().putAll(env);
             Process applyProcess = applyPb.start();
             int applyExitCode = applyProcess.waitFor();
             if (applyExitCode != 0) {
-                throw new RuntimeException("Terraform apply failed with exit code: " + applyExitCode);
+                logger.error("terraform apply failed with exit code: {}", applyExitCode);
+                throw new RuntimeException("Terraform apply failed");
             }
-            System.out.println("Terraform apply completed");
+
+            logger.info("Successfully provisioned database instance: {}", id);
         } catch (Exception e) {
-            System.err.println("Terraform error: " + e.getMessage());
-            throw new RuntimeException("Failed to provision database with Terraform", e);
+            logger.error("Failed to provision database instance {}: {}", id, e.getMessage(), e);
+            throw new RuntimeException("Provisioning failed", e);
         }
     }
+
     private void updateDatabaseWithTerraform(DBinstance dbInstance) {
         try {
-            String instanceDir = "/app/terraform/instances/" + dbInstance.getIdDBinstance();
+            String instanceDir = INSTANCES_DIR + "/" + dbInstance.getIdDBinstance();
             File dir = new File(instanceDir);
             if (!dir.exists()) {
+                logger.error("Terraform state directory not found for instance: {}", dbInstance.getIdDBinstance());
                 throw new RuntimeException("Terraform state directory not found for instance: " + dbInstance.getIdDBinstance());
             }
-            ProcessBuilder pb = new ProcessBuilder(
-                    "terraform", "apply", "-auto-approve",
-                    "-var", "db_name=" + dbInstance.getName(),
-                    "-var", "db_type=" + dbInstance.getType().toString(),
-                    "-var", "db_username=" + dbInstance.getDbUsername(),
-                    "-var", "db_password=" + dbInstance.getDbPassword(),
-                    "-var", "storage_size=" + dbInstance.getStorageSize(),
-                    "-var", "replica_count=" + dbInstance.getReplicaCount(),
-                    "-var", "availability_zone=" + (dbInstance.getAvailabilityZone() != null ? dbInstance.getAvailabilityZone().toString() : ""),
-                    "-var", "backup_enabled=" + dbInstance.isBackupEnabled(),
-                    "-var", "storage_class=standard",
-                    "-var", "expose_external=true",
-                    "-var", "firewall_ip=" + (dbInstance.getFirewallIp() != null ? dbInstance.getFirewallIp() : "")
-            );
-            pb.directory(dir);
-            pb.inheritIO();
-            Process process = pb.start();
-            int exitCode = process.waitFor();
-            if (exitCode != 0) {
-                throw new RuntimeException("Terraform update failed with exit code: " + exitCode);
+            List<String> applyCommand = new ArrayList<>(List.of("terraform", "apply", "-auto-approve"));
+            Map<String, String> variables = new HashMap<>();
+            variables.put("db_name", dbInstance.getName());
+            variables.put("db_type", dbInstance.getType().toString().toLowerCase());
+            variables.put("db_username", dbInstance.getDbUsername());
+            variables.put("db_password", dbInstance.getDbPassword());
+            variables.put("storage_size", String.valueOf(dbInstance.getStorageSize()));
+            variables.put("replica_count", String.valueOf(dbInstance.getReplicaCount()));
+            variables.put("availability_zone", dbInstance.getAvailabilityZone().toString().toLowerCase());
+
+            variables.put("backup_enabled", String.valueOf(dbInstance.isBackupEnabled()));
+            variables.put("storage_class", "standard");
+            variables.put("expose_external", "true");
+            variables.put("firewall_ip", Optional.ofNullable(dbInstance.getFirewallIp()).orElse(""));
+            variables.put("node_port", "0");
+
+            for (Map.Entry<String, String> entry : variables.entrySet()) {
+                applyCommand.add("-var");
+                applyCommand.add(entry.getKey() + "=" + entry.getValue());
             }
+
+            runTerraformCommand(applyCommand.toArray(new String[0]), dir, "Terraform apply for update");
         } catch (Exception e) {
-            throw new RuntimeException("Failed to update database with Terraform", e);
+            logger.error("Failed to update database with Terraform for instance: {}: {}", dbInstance.getName(), e.getMessage(), e);
+            throw new RuntimeException("Failed to update database with Terraform: " + e.getMessage(), e);
         }
     }
 
     private void deleteDatabaseWithTerraform(DBinstance dbInstance) {
         try {
-            String instanceDir = "/app/terraform/instances/" + dbInstance.getIdDBinstance();
+            String instanceDir = INSTANCES_DIR + "/" + dbInstance.getIdDBinstance();
             File dir = new File(instanceDir);
             if (!dir.exists()) {
-                throw new RuntimeException("Terraform state directory not found for instance: " + dbInstance.getIdDBinstance());
+                logger.warn("Terraform state directory not found for instance: {}, skipping destroy", dbInstance.getIdDBinstance());
+                return;
             }
-            ProcessBuilder pb = new ProcessBuilder(
-                    "terraform", "destroy", "-auto-approve",
-                    "-var", "db_name=" + dbInstance.getName(),
-                    "-var", "db_type=" + dbInstance.getType().toString(),
-                    "-var", "db_username=" + dbInstance.getDbUsername(),
-                    "-var", "db_password=" + dbInstance.getDbPassword(),
-                    "-var", "storage_size=" + dbInstance.getStorageSize(),
-                    "-var", "replica_count=" + dbInstance.getReplicaCount(),
-                    "-var", "availability_zone=" + (dbInstance.getAvailabilityZone() != null ? dbInstance.getAvailabilityZone().toString() : ""),
-                    "-var", "backup_enabled=" + dbInstance.isBackupEnabled(),
-                    "-var", "storage_class=standard",
-                    "-var", "expose_external=true",
-                    "-var", "firewall_ip=" + (dbInstance.getFirewallIp() != null ? dbInstance.getFirewallIp() : "")
-            );
-            pb.directory(dir);
-            pb.inheritIO();
-            Process process = pb.start();
-            int exitCode = process.waitFor();
-            if (exitCode != 0) {
-                throw new RuntimeException("Terraform destroy failed with exit code: " + exitCode);
+            logger.info("Starting Terraform destroy for {}", dbInstance.getName());
+            List<String> destroyCommand = new ArrayList<>(List.of("terraform", "destroy", "-auto-approve"));
+            Map<String, String> variables = new HashMap<>();
+            variables.put("db_name", dbInstance.getName());
+            variables.put("db_type", dbInstance.getType().toString().toLowerCase());
+            variables.put("db_username", dbInstance.getDbUsername());
+            variables.put("db_password", dbInstance.getDbPassword());
+            variables.put("storage_size", String.valueOf(dbInstance.getStorageSize()));
+            variables.put("replica_count", String.valueOf(dbInstance.getReplicaCount()));
+            variables.put("availability_zone", dbInstance.getAvailabilityZone().toString().toLowerCase());
+
+            variables.put("backup_enabled", String.valueOf(dbInstance.isBackupEnabled()));
+            variables.put("storage_class", "standard");
+            variables.put("expose_external", "true");
+            variables.put("firewall_ip", Optional.ofNullable(dbInstance.getFirewallIp()).orElse(""));
+            variables.put("node_port", "0");
+
+            for (Map.Entry<String, String> entry : variables.entrySet()) {
+                destroyCommand.add("-var");
+                destroyCommand.add(entry.getKey() + "=" + entry.getValue());
             }
-            // Clean up instance directory
+
+            runTerraformCommand(destroyCommand.toArray(new String[0]), dir, "Terraform destroy");
+            logger.info("Terraform destroy completed");
             deleteDirectory(dir);
         } catch (Exception e) {
-            throw new RuntimeException("Failed to delete database with Terraform", e);
+            logger.error("Failed to delete database with Terraform for instance: {}: {}", dbInstance.getName(), e.getMessage(), e);
+            throw new RuntimeException("Failed to delete database with Terraform: " + e.getMessage(), e);
         }
+    }
+
+    private void copyTerraformFiles(String instanceDir) throws IOException {
+        List<String> tfFiles = List.of("main.tf", "variables.tf", "outputs.tf");
+        for (String file : tfFiles) {
+            Path source = Paths.get(TERRAFORM_DIR, file);
+            if (!Files.exists(source)) {
+                logger.error("Terraform source file missing: {}", source);
+                throw new IOException("Terraform source file missing: " + source);
+            }
+            Files.copy(source, Paths.get(instanceDir, file), StandardCopyOption.REPLACE_EXISTING);
+            logger.debug("Copied {} to instance directory", file);
+        }
+    }
+
+    private void runTerraformCommand(String[] command, File directory, String description) throws IOException, InterruptedException {
+        ProcessBuilder pb = new ProcessBuilder(command);
+        pb.directory(directory);
+        pb.environment().put("KUBECONFIG", KUBECONFIG_PATH);
+        pb.redirectErrorStream(true);
+        Process process = pb.start();
+
+        StringBuilder output = new StringBuilder();
+        try (Scanner scanner = new Scanner(process.getInputStream())) {
+            while (scanner.hasNextLine()) {
+                String line = scanner.nextLine();
+                output.append(line).append("\n");
+                logger.info("{} output: {}", description, line);
+            }
+        }
+
+        StringBuilder errorOutput = new StringBuilder();
+        try (Scanner scanner = new Scanner(process.getErrorStream())) {
+            while (scanner.hasNextLine()) {
+                String line = scanner.nextLine();
+                errorOutput.append(line).append("\n");
+                logger.error("{} error: {}", description, line);
+            }
+        }
+
+        int exitCode = process.waitFor();
+        if (exitCode != 0) {
+            logger.error("{} failed with exit code {}: stdout={}, stderr={}", description, exitCode, output, errorOutput);
+            throw new RuntimeException(description + " failed with exit code " + exitCode + ": " + errorOutput);
+        }
+    }
+
+    private String runTerraformCommandWithOutput(String[] command, File directory, String description) throws IOException, InterruptedException {
+        ProcessBuilder pb = new ProcessBuilder(command);
+        pb.directory(directory);
+        pb.environment().put("KUBECONFIG", KUBECONFIG_PATH);
+        pb.redirectErrorStream(true);
+        Process process = pb.start();
+
+        StringBuilder output = new StringBuilder();
+        try (Scanner scanner = new Scanner(process.getInputStream())) {
+            while (scanner.hasNextLine()) {
+                String line = scanner.nextLine();
+                output.append(line).append("\n");
+                logger.info("{} output: {}", description, line);
+            }
+        }
+
+        StringBuilder errorOutput = new StringBuilder();
+        try (Scanner scanner = new Scanner(process.getErrorStream())) {
+            while (scanner.hasNextLine()) {
+                String line = scanner.nextLine();
+                errorOutput.append(line).append("\n");
+                logger.error("{} error: {}", description, line);
+            }
+        }
+
+        int exitCode = process.waitFor();
+        if (exitCode != 0) {
+            logger.error("{} failed with exit code {}: stdout={}, stderr={}", description, exitCode, output, errorOutput);
+            throw new RuntimeException(description + " failed with exit code " + exitCode + ": " + errorOutput);
+        }
+
+        return output.toString();
     }
 
     private void deleteDirectory(File directory) {
@@ -243,5 +423,4 @@ public class DBinstanceService implements IDBinstance {
         }
         directory.delete();
     }
-
 }

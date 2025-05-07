@@ -1,5 +1,6 @@
 package org.example.clouddbplatform.entites;
 
+import com.fasterxml.jackson.annotation.JsonBackReference;
 import jakarta.persistence.*;
 import lombok.*;
 import java.time.LocalDateTime;
@@ -31,6 +32,7 @@ public class UsageRecord {
 
     @ManyToOne
     @JoinColumn(name = "dbinstance_id", nullable = false)
+    @JsonBackReference
     DBinstance database;
 
     // Getters and Setters

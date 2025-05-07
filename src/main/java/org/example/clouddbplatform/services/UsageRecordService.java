@@ -18,6 +18,7 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 @Service
 public class UsageRecordService {
@@ -45,6 +46,10 @@ public class UsageRecordService {
 
         for (DBinstance instance : instances) {
             try {
+                double cpuUsage = queryPrometheus("sum(rate(container_cpu_usage_seconds_total{pod=~\"" + instance.getName() + ".*\", namespace=\"default\"}[5m]))");
+                double ramUsage = queryPrometheus("sum(container_memory_working_set_bytes{pod=~\"" + instance.getName() + ".*\", namespace=\"default\"})");
+                double storageUsed = queryPrometheus("kubelet_volume_stats_used_bytes{persistentvolumeclaim=\"" + instance.getName() + "-pvc\", namespace=\"default\"}");
+                double storageUsage = (storageUsed / (instance.getStorageSize() * 1_073_741_824.0)) * 100; // Convert GiB to bytes
                 UsageRecord record = new UsageRecord();
                 record.setDatabase(instance);
 
@@ -61,7 +66,7 @@ public class UsageRecordService {
                 logger.info("Metrics collected for instance: {}", instance.getName());
 
             } catch (Exception e) {
-                logger.error("Failed to collect metrics for instance {}: {}", instance.getName(), e.getMessage());
+                System.err.println("Failed to collect metrics for instance " + instance.getName() + ": " + e.getMessage());
             }
         }
     }
@@ -96,20 +101,19 @@ public class UsageRecordService {
 
     private double queryPrometheus(String query) {
         try {
-            String encodedQuery = URLEncoder.encode(query, StandardCharsets.UTF_8.toString());
-            String url = prometheusUrl + "?query=" + encodedQuery;
-
-            ResponseEntity<String> response = restTemplate.getForEntity(url, String.class);
-            JsonNode root = objectMapper.readTree(response.getBody());
-            JsonNode result = root.path("data").path("result");
-
-            if (result.isArray() && result.size() > 0) {
-                String value = result.get(0).path("value").get(1).asText();
-                return Double.parseDouble(value);
+            String url = prometheusUrl + "/api/v1/query?query=" + URLEncoder.encode(query, StandardCharsets.UTF_8);
+            String response = restTemplate.getForObject(url, String.class);
+            System.out.println("Prometheus query: " + query + ", response: " + response);
+            // Parse response (simplified, adjust based on actual Prometheus response format)
+            Map<String, Object> result = new ObjectMapper().readValue(response, Map.class);
+            List<Map<String, Object>> results = (List<Map<String, Object>>) ((Map<String, Object>) result.get("data")).get("result");
+            if (!results.isEmpty()) {
+                String value = (String) results.get(0).get("value").toString();
+                return Double.parseDouble(value.split(",")[1].replaceAll("[^0-9.]", ""));
             }
             return 0.0;
         } catch (Exception e) {
-            logger.error("Error querying Prometheus for '{}': {}", query, e.getMessage());
+            System.err.println("Error querying Prometheus for '" + query + "': " + e.getMessage());
             return 0.0;
         }
     }
