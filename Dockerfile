@@ -19,7 +19,7 @@ RUN mkdir -p /app/terraform/instances && \
     ls -ld /app/terraform/instances || exit 1 && \
     mkdir -p /app/kubeconfig && \
     chmod 755 /app/kubeconfig && \
-    ls -l /app/terraform/main.tf /app/terraform/variables.tf /app/terraform/outputs.tf || echo "Warning: Terraform files missing"
+    ls -l /app/terraform/main.tf /app/terraform/variables.tf /app/terraform/outputs.tf || exit 1
 ENV KUBECONFIG=/app/kubeconfig/config
 EXPOSE 8087
 ENTRYPOINT ["java", "-jar", "app.jar"]
