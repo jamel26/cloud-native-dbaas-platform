@@ -6,6 +6,7 @@ terraform {
     }
   }
 }
+
 provider "kubernetes" {
   config_path = "/app/kubeconfig/config"
 }
@@ -13,7 +14,7 @@ provider "kubernetes" {
 resource "kubernetes_deployment" "db" {
   metadata {
     name      = var.db_name
-    namespace = "default"
+    namespace = var.namespace
   }
   spec {
     replicas = var.replica_count
@@ -26,7 +27,7 @@ resource "kubernetes_deployment" "db" {
       }
       spec {
         container {
-          image = var.db_type == "postgresql" ? "postgres:latest" : "mysql:latest"
+          image = var.db_type == "postgresql" ? "postgres:${var.image_tag}" : "mysql:${var.image_tag}"
           name  = var.db_name
           env {
             name  = var.db_type == "postgresql" ? "POSTGRES_USER" : "MYSQL_USER"
@@ -52,7 +53,7 @@ resource "kubernetes_deployment" "db" {
 resource "kubernetes_service" "db" {
   metadata {
     name      = var.db_name
-    namespace = "default"
+    namespace = var.namespace
   }
   spec {
     selector = { app = var.db_name }
@@ -68,7 +69,7 @@ resource "kubernetes_service" "db" {
 resource "kubernetes_persistent_volume_claim" "db_pvc" {
   metadata {
     name      = "${var.db_name}-pvc"
-    namespace = "default"
+    namespace = var.namespace
   }
   spec {
     access_modes = ["ReadWriteOnce"]

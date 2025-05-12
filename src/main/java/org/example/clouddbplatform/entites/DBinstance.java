@@ -1,12 +1,10 @@
 package org.example.clouddbplatform.entites;
 
-import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonManagedReference;
 import jakarta.persistence.*;
 import jakarta.validation.constraints.NotEmpty;
-import jakarta.validation.constraints.NotNull;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -26,11 +24,11 @@ public class DBinstance {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Integer idDBinstance;
-    @NotNull
+
     @NotEmpty
     private String name;
 
-    @NotNull @NotEmpty
+    
     @Enumerated(EnumType.STRING)
     private DatabaseType type;
 
@@ -39,9 +37,9 @@ public class DBinstance {
 
     private int storageSize;
     private int replicaCount;
-    @NotNull @NotEmpty
+    @NotEmpty
     private String dbUsername;
-    @NotNull @NotEmpty
+    @NotEmpty
     private String dbPassword;
     private boolean backupEnabled;
     private String firewallIp;
