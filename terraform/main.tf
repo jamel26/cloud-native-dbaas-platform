@@ -65,19 +65,21 @@ resource "kubernetes_service" "db" {
     type = var.expose_external ? "NodePort" : "ClusterIP"
   }
 }
-
 resource "kubernetes_persistent_volume_claim" "db_pvc" {
   metadata {
     name      = "${var.db_name}-pvc"
-    namespace = var.namespace
+    namespace = "default"
   }
+
   spec {
     access_modes = ["ReadWriteOnce"]
+
     resources {
       requests = {
         storage = "${var.storage_size}Gi"
       }
     }
+
     storage_class_name = var.storage_class
   }
 }

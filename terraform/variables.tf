@@ -37,6 +37,7 @@ variable "backup_enabled" {
 variable "storage_class" {
   description = "The storage class for the database"
   type        = string
+  default     = "local-path"
 }
 
 variable "expose_external" {
