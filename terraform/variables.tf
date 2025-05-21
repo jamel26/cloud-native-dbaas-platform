@@ -4,7 +4,7 @@ variable "db_name" {
 }
 
 variable "db_type" {
-  description = "The type of the database (e.g., postgresql, mysql)"
+  description = "The type of the database (e.g., postgresql, mysql, mongodb)"
   type        = string
 }
 
@@ -61,11 +61,11 @@ variable "node_port" {
 variable "namespace" {
   description = "The namespace in which the resources will be created"
   type        = string
-  default     = "default" # Set a default namespace
+  default     = "default"
 }
 
 variable "image_tag" {
   description = "The tag of the database image to use"
   type        = string
-  default     = "latest" # Set a default image tag
+  default     = "latest"
 }

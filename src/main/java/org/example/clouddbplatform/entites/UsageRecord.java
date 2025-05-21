@@ -22,7 +22,7 @@ public class UsageRecord {
     private Long ramUsage; // Bytes
 
     @Column(name = "storage_usage")
-    private Long storageUsage; // Bytes
+    private double storageUsage; // Bytes
 
     @Column(name = "timestamp")
     private LocalDateTime timestamp;
@@ -63,11 +63,11 @@ public class UsageRecord {
         this.ramUsage = ramUsage;
     }
 
-    public Long getStorageUsage() {
+    public double getStorageUsage() {
         return storageUsage;
     }
 
-    public void setStorageUsage(Long storageUsage) {
+    public void setStorageUsage(double storageUsage) {
         this.storageUsage = storageUsage;
     }
 

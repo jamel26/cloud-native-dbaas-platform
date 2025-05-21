@@ -11,38 +11,112 @@ provider "kubernetes" {
   config_path = "/app/kubeconfig/config"
 }
 
+locals {
+  db_image = (
+  var.db_type == "postgresql" ? "postgres:${var.image_tag}" :
+  var.db_type == "mysql"      ? "mysql:${var.image_tag}" :
+  var.db_type == "mongodb"    ? "mongo:${var.image_tag}" :
+  ""
+  )
+
+  db_user_env = (
+  var.db_type == "postgresql" ? "POSTGRES_USER" :
+  var.db_type == "mysql"      ? "MYSQL_USER" :
+  var.db_type == "mongodb"    ? "MONGO_INITDB_ROOT_USERNAME" :
+  ""
+  )
+
+  db_password_env = (
+  var.db_type == "postgresql" ? "POSTGRES_PASSWORD" :
+  var.db_type == "mysql"      ? "MYSQL_PASSWORD" :
+  var.db_type == "mongodb"    ? "MONGO_INITDB_ROOT_PASSWORD" :
+  ""
+  )
+
+  db_name_env = (
+  var.db_type == "postgresql" ? "POSTGRES_DB" :
+  var.db_type == "mysql"      ? "MYSQL_DATABASE" :
+  var.db_type == "mongodb"    ? "MONGO_INITDB_DATABASE" :
+  ""
+  )
+
+  db_port = (
+  var.db_type == "postgresql" ? 5432 :
+  var.db_type == "mysql"      ? 3306 :
+  var.db_type == "mongodb"    ? 27017 :
+  0
+  )
+
+  db_mount_path = (
+  var.db_type == "postgresql" ? "/var/lib/postgresql/data" :
+  var.db_type == "mysql"      ? "/var/lib/mysql" :
+  var.db_type == "mongodb"    ? "/data/db" :
+  "/data"
+  )
+}
+
+
 resource "kubernetes_deployment" "db" {
   metadata {
     name      = var.db_name
     namespace = var.namespace
   }
+
   spec {
     replicas = var.replica_count
+
     selector {
-      match_labels = { app = var.db_name }
+      match_labels = {
+        app = var.db_name
+      }
     }
+
     template {
       metadata {
-        labels = { app = var.db_name }
+        labels = {
+          app = var.db_name
+        }
       }
+
       spec {
         container {
-          image = var.db_type == "postgresql" ? "postgres:${var.image_tag}" : "mysql:${var.image_tag}"
           name  = var.db_name
+          image = local.db_image
+
           env {
-            name  = var.db_type == "postgresql" ? "POSTGRES_USER" : "MYSQL_USER"
+            name  = local.db_user_env
             value = var.db_username
           }
+
           env {
-            name  = var.db_type == "postgresql" ? "POSTGRES_PASSWORD" : "MYSQL_PASSWORD"
+            name  = local.db_password_env
             value = var.db_password
           }
           env {
-            name  = var.db_type == "postgresql" ? "POSTGRES_DB" : "MYSQL_DATABASE"
+            name  = "MYSQL_ROOT_PASSWORD"
+            value = "rootpass"
+          }
+
+          env {
+            name  = local.db_name_env
             value = var.db_name
           }
+
           port {
-            container_port = var.db_type == "postgresql" ? 5432 : 3306
+            container_port = local.db_port
+          }
+
+          volume_mount {
+            name       = "db-storage"
+            mount_path = local.db_mount_path
+          }
+        }
+
+        volume {
+          name = "db-storage"
+
+          persistent_volume_claim {
+            claim_name = "${var.db_name}-pvc"
           }
         }
       }
@@ -50,25 +124,11 @@ resource "kubernetes_deployment" "db" {
   }
 }
 
-resource "kubernetes_service" "db" {
-  metadata {
-    name      = var.db_name
-    namespace = var.namespace
-  }
-  spec {
-    selector = { app = var.db_name }
-    port {
-      protocol    = "TCP"
-      port        = var.db_type == "postgresql" ? 5432 : 3306
-      target_port = var.db_type == "postgresql" ? 5432 : 3306
-    }
-    type = var.expose_external ? "NodePort" : "ClusterIP"
-  }
-}
+
 resource "kubernetes_persistent_volume_claim" "db_pvc" {
   metadata {
     name      = "${var.db_name}-pvc"
-    namespace = "default"
+    namespace = var.namespace
   }
 
   spec {
@@ -81,5 +141,27 @@ resource "kubernetes_persistent_volume_claim" "db_pvc" {
     }
 
     storage_class_name = var.storage_class
+  }
+}
+
+resource "kubernetes_service" "db" {
+  metadata {
+    name      = var.db_name
+    namespace = var.namespace
+  }
+
+  spec {
+    selector = {
+      app = var.db_name
+    }
+
+    port {
+      protocol    = "TCP"
+      port        = local.db_port
+      target_port = local.db_port
+      node_port   = var.expose_external ? var.node_port : null
+    }
+
+    type = var.expose_external ? "NodePort" : "ClusterIP"
   }
 }

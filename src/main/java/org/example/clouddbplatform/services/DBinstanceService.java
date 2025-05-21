@@ -143,7 +143,7 @@ public class DBinstanceService implements IDBinstance {
         vars.put("storage_size", String.valueOf(db.getStorageSize()));
         vars.put("replica_count", String.valueOf(db.getReplicaCount()));
         vars.put("backup_enabled", String.valueOf(db.isBackupEnabled()));
-        vars.put("storage_class", "standard");
+        vars.put("storage_class", "local-path");
         vars.put("expose_external", "true");
         vars.put("firewall_ip", Optional.ofNullable(db.getFirewallIp()).orElse(""));
         vars.put("node_port", "0");
