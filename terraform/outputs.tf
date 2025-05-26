@@ -13,15 +13,6 @@ output "database_dns_endpoint" {
 }
 
 
-#output "database_nodeport_endpoint" {
- # description = "The external NodePort endpoint"
-  #value = var.expose_external && try(kubernetes_service.db.spec[0].port[0].node_port, 0) > 0 ?
-  #format("%s:%s", var.external_ip, kubernetes_service.db.spec[0].port[0].node_port) :
-  #"Not exposed externally"
-#}
-
-
-
 output "deployment_name" {
   description = "The name of the Kubernetes deployment"
   value       = kubernetes_deployment.db.metadata[0].name
@@ -30,4 +21,8 @@ output "deployment_name" {
 output "pvc_name" {
   description = "The name of the persistent volume claim"
   value       = kubernetes_persistent_volume_claim.db_pvc.metadata[0].name
+}
+output "external_endpoint" {
+  description = "The external access endpoint for the database"
+  value = "${var.external_ip}:${kubernetes_service.db.spec[0].port[0].node_port}"
 }

@@ -51,6 +51,9 @@ public class DBinstance {
 
     private String externalEndpoint;
     private String connectionString;
+    @Column(name = "phpmyadmin_url")
+    private String phpMyAdminUrl;
+
     // === RELATIONSHIPS ===
 
     @ManyToOne
@@ -181,5 +184,10 @@ public class DBinstance {
     public void setConnectionString(String connectionString) {
         this.connectionString = connectionString;
     }
-
+    public String getPhpMyAdminUrl() {
+        return phpMyAdminUrl;
+    }
+    public void setPhpMyAdminUrl(String phpMyAdminUrl) {
+        this.phpMyAdminUrl = phpMyAdminUrl;
+    }
 }

@@ -66,6 +66,13 @@ public class DBinstanceService implements IDBinstance {
             logger.info("Setting external endpoint to: {}", externalEndpoint);
             saved.setExternalEndpoint(externalEndpoint);
             saved.setConnectionString(buildConnectionString(saved, externalEndpoint));
+            if (saved.getType() == DatabaseType.MYSQL && externalEndpoint != null) {
+                String phpMyAdminUrl = "http://192.168.204.153:30081/index.php" +
+                        "?db=" + saved.getName() +
+                        "&pma_username=" + saved.getDbUsername();
+                saved.setPhpMyAdminUrl(phpMyAdminUrl);
+            }
+
             saved.setStatus(DatabaseStatus.ACTIVE);
             return repository.save(saved);
         } catch (Exception e) {

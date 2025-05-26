@@ -1,7 +1,9 @@
 package org.example.clouddbplatform.dto;
+
 import lombok.Data;
 import org.example.clouddbplatform.entites.AvailabilityZone;
 import org.example.clouddbplatform.entites.DBinstance;
+import org.example.clouddbplatform.entites.DatabaseType;
 
 @Data
 public class DBinstanceResponseDTO {
@@ -19,6 +21,7 @@ public class DBinstanceResponseDTO {
     private String createdAt;
     private String externalEndpoint;
     private String connectionString;
+    private String phpMyAdminUrl;
 
     public DBinstanceResponseDTO(DBinstance dbInstance, String externalEndpoint) {
         this.idDBinstance = dbInstance.getIdDBinstance().longValue();
@@ -34,8 +37,22 @@ public class DBinstanceResponseDTO {
         this.status = dbInstance.getStatus().toString();
         this.createdAt = dbInstance.getCreatedAt().toString();
         this.externalEndpoint = externalEndpoint;
-        this.connectionString = externalEndpoint != null
-                ? "mysql -h " + externalEndpoint + " -u " + dbInstance.getDbUsername() + " -p" + dbInstance.getDbPassword() + " " + dbInstance.getName()
-                : null;
+
+        // Build connection string
+        if (externalEndpoint != null) {
+            String host = externalEndpoint.split(":")[0];
+            if (dbInstance.getType() == DatabaseType.POSTGRESQL) {
+                this.connectionString = String.format("psql -h %s -U %s -d %s", host, dbInstance.getDbUsername(), dbInstance.getName());
+            } else {
+                this.connectionString = String.format("mysql -h %s -u %s -p%s %s", host, dbInstance.getDbUsername(), dbInstance.getDbPassword(), dbInstance.getName());
+            }
+        }
+
+        // Build phpMyAdmin URL (only for MySQL)
+        if (externalEndpoint != null && dbInstance.getType() == DatabaseType.MYSQL) {
+            this.phpMyAdminUrl = "http://192.168.204.153:30081/index.php?db=" + dbInstance.getName() + "&pma_username=" + dbInstance.getDbUsername();
+        } else {
+            this.phpMyAdminUrl = null;
+        }
     }
 }

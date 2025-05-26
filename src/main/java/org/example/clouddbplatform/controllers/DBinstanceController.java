@@ -18,15 +18,21 @@ public class DBinstanceController {
     private DBinstanceService service;
 
     @PostMapping("/provision")
-    public ResponseEntity<DBinstance> provision(@RequestBody DBinstance dbInstance) throws Exception {
+    public ResponseEntity<DBinstanceResponseDTO> provision(@RequestBody DBinstance dbInstance) throws Exception {
         DBinstance provisioned = service.provision(dbInstance);
-        return ResponseEntity.ok(provisioned);
+        DBinstanceResponseDTO response = service.buildInstanceResponse(provisioned);
+        return ResponseEntity.ok(response); // ✅ Return enriched response
     }
 
+
     @GetMapping("/getAllInstances")
-    public ResponseEntity<List<DBinstance>> getAllInstances() {
-        return ResponseEntity.ok(service.getAllInstances());
+    public ResponseEntity<List<DBinstanceResponseDTO>> getAllInstances() {
+        List<DBinstanceResponseDTO> responses = service.getAllInstances().stream()
+                .map(instance -> service.buildInstanceResponse(instance))
+                .toList();
+        return ResponseEntity.ok(responses);
     }
+
 
     @GetMapping("/getInstanceById/{id}")
     public ResponseEntity<Optional<DBinstance>> getInstanceById(@PathVariable Long id) {
