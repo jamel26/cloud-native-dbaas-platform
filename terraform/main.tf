@@ -11,6 +11,15 @@ provider "kubernetes" {
   config_path = "/app/kubeconfig/config"
 }
 
+# Conditionally create namespace (skip if "default")
+resource "kubernetes_namespace" "db_namespace" {
+  count = var.namespace == "default" ? 0 : 1
+
+  metadata {
+    name = var.namespace
+  }
+}
+
 locals {
   db_image = (
   var.db_type == "postgresql" ? "postgres:${var.image_tag}" :
@@ -55,11 +64,14 @@ locals {
   )
 }
 
-
+# Deployment
 resource "kubernetes_deployment" "db" {
   metadata {
     name      = var.db_name
     namespace = var.namespace
+    labels = {
+      app = var.db_name
+    }
   }
 
   spec {
@@ -92,6 +104,7 @@ resource "kubernetes_deployment" "db" {
             name  = local.db_password_env
             value = var.db_password
           }
+
           env {
             name  = "MYSQL_ROOT_PASSWORD"
             value = "rootpass"
@@ -124,7 +137,7 @@ resource "kubernetes_deployment" "db" {
   }
 }
 
-
+# PVC
 resource "kubernetes_persistent_volume_claim" "db_pvc" {
   metadata {
     name      = "${var.db_name}-pvc"
@@ -144,6 +157,7 @@ resource "kubernetes_persistent_volume_claim" "db_pvc" {
   }
 }
 
+# Service
 resource "kubernetes_service" "db" {
   metadata {
     name      = var.db_name

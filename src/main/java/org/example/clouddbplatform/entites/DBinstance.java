@@ -11,6 +11,7 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 
 
@@ -53,6 +54,12 @@ public class DBinstance {
     private String connectionString;
     @Column(name = "phpmyadmin_url")
     private String phpMyAdminUrl;
+    @Column(name = "deleted_at")
+    private LocalDateTime deletedAt;
+    @Column(name = "namespace")
+    private String namespace;
+
+
 
     // === RELATIONSHIPS ===
 
@@ -60,13 +67,15 @@ public class DBinstance {
     @JoinColumn(name = "user_id")
     private User owner;
 
-    @ManyToMany
+    @ManyToMany(cascade = {CascadeType.PERSIST, CascadeType.MERGE})
     @JoinTable(
             name = "dbinstance_tag",
             joinColumns = @JoinColumn(name = "dbinstance_id"),
             inverseJoinColumns = @JoinColumn(name = "tag_id")
     )
-    private List<Tag> tags;
+    private List<Tag> tags = new ArrayList<>();
+
+
 
     @OneToMany(mappedBy = "database", fetch = FetchType.LAZY)
     @JsonManagedReference
@@ -190,4 +199,25 @@ public class DBinstance {
     public void setPhpMyAdminUrl(String phpMyAdminUrl) {
         this.phpMyAdminUrl = phpMyAdminUrl;
     }
+    public LocalDateTime getDeletedAt() {
+        return deletedAt;
+    }
+    public void setDeletedAt(LocalDateTime deletedAt) {
+        this.deletedAt = deletedAt;
+    }
+    public String getNamespace() {
+        return namespace;
+    }
+    public void setNamespace(String namespace) {
+        this.namespace = namespace;
+    }
+    public List<Tag> getTags() {
+        return tags;
+    }
+
+    public void setTags(List<Tag> tags) {
+        this.tags = tags;
+    }
+
+
 }

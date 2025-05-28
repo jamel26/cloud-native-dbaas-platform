@@ -57,5 +57,18 @@ public class Tag {
     public void setTaggedDatabases(List<DBinstance> taggedDatabases) {
         this.taggedDatabases = taggedDatabases;
     }
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof Tag)) return false;
+        Tag tag = (Tag) o;
+        return key != null && key.equals(tag.key) &&
+                value != null && value.equals(tag.value);
+    }
+
+    @Override
+    public int hashCode() {
+        return java.util.Objects.hash(key, value);
+    }
 
 }

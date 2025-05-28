@@ -2,13 +2,16 @@ package org.example.clouddbplatform.services;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.example.clouddbplatform.Repositories.DatabaseInstanceRepository;
+import org.example.clouddbplatform.Repositories.TagRepository;
 import org.example.clouddbplatform.dto.DBinstanceResponseDTO;
 import org.example.clouddbplatform.entites.DBinstance;
+import org.example.clouddbplatform.entites.Tag;
 import org.example.clouddbplatform.entites.DatabaseStatus;
 import org.example.clouddbplatform.entites.DatabaseType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.io.*;
@@ -16,6 +19,7 @@ import java.nio.file.*;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 @Service
 public class DBinstanceService implements IDBinstance {
@@ -28,23 +32,36 @@ public class DBinstanceService implements IDBinstance {
     private static final String KUBECONFIG_PATH = System.getenv("KUBECONFIG_PATH") != null
             ? System.getenv("KUBECONFIG_PATH")
             : "/app/kubeconfig/config";
+    @Value("${phpmyadmin.base-url}")
+    private String phpMyAdminBaseUrl;
+
 
     @Autowired
     private DatabaseInstanceRepository repository;
 
     @Autowired
     private ObjectMapper objectMapper;
+    @Autowired
+    private TagRepository tagRepository;
+
 
     @Override
     public DBinstance provision(DBinstance dbInstance) throws IOException {
         //validateInput(dbInstance);
         dbInstance.setStatus(DatabaseStatus.PENDING);
         dbInstance.setCreatedAt(LocalDateTime.now());
+        if (dbInstance.getTags() != null && !dbInstance.getTags().isEmpty()) {
+            List<Tag> resolvedTags = resolveAndPersistTags(dbInstance.getTags());
+            dbInstance.setTags(resolvedTags);
+        }
         logger.info("Provisioning DBinstance: name={}, type={}, replicaCount={}, firewallIp={}",
                 dbInstance.getName(), dbInstance.getType(), dbInstance.getReplicaCount(),
                 dbInstance.getFirewallIp() != null ? dbInstance.getFirewallIp() : "none");
 
+        extractNamespaceTag(dbInstance).ifPresent(dbInstance::setNamespace);
         DBinstance saved = repository.save(dbInstance);
+
+
         try {
             String instanceDir = INSTANCES_DIR + "/" + saved.getName();
             provisionDatabaseWithTerraform(instanceDir, saved);
@@ -67,10 +84,11 @@ public class DBinstanceService implements IDBinstance {
             saved.setExternalEndpoint(externalEndpoint);
             saved.setConnectionString(buildConnectionString(saved, externalEndpoint));
             if (saved.getType() == DatabaseType.MYSQL && externalEndpoint != null) {
-                String phpMyAdminUrl = "http://192.168.204.153:30081/index.php" +
+                String phpMyAdminUrl = phpMyAdminBaseUrl +
                         "?db=" + saved.getName() +
                         "&pma_username=" + saved.getDbUsername();
                 saved.setPhpMyAdminUrl(phpMyAdminUrl);
+
             }
 
             saved.setStatus(DatabaseStatus.ACTIVE);
@@ -82,10 +100,12 @@ public class DBinstanceService implements IDBinstance {
         }
     }
 
-    @Override
     public List<DBinstance> getAllInstances() {
-        return repository.findAll();
+        return repository.findAll().stream()
+                .filter(i -> i.getDeletedAt() == null)
+                .collect(Collectors.toList());
     }
+
 
     @Override
     public Optional<DBinstance> getInstanceById(Long id) {
@@ -112,16 +132,19 @@ public class DBinstanceService implements IDBinstance {
         }).orElseThrow(() -> new RuntimeException("DBInstance not found with id " + id));
     }
 
-    @Override
     public void deleteInstance(Long id) {
         DBinstance db = repository.findById(id)
                 .orElseThrow(() -> new RuntimeException("DBInstance not found with id " + id));
+
         db.setStatus(DatabaseStatus.DELETED);
+        db.setDeletedAt(LocalDateTime.now());
         repository.save(db);
+
+        // Optional: Clean up the K8s resources but keep DBinstance for tracking
         String instanceDir = INSTANCES_DIR + "/" + db.getName();
         destroyTerraform(instanceDir, buildVars(db));
-        repository.deleteById(id);
     }
+
 
     private void validateInput(DBinstance db) {
         if (db.getName() == null || db.getName().isEmpty())
@@ -154,6 +177,9 @@ public class DBinstanceService implements IDBinstance {
         vars.put("expose_external", "true");
         vars.put("firewall_ip", Optional.ofNullable(db.getFirewallIp()).orElse(""));
         vars.put("node_port", "0");
+        String namespace = extractNamespaceTag(db).orElse("default");
+        vars.put("namespace", namespace);
+
         return vars;
     }
 
@@ -342,4 +368,26 @@ public class DBinstanceService implements IDBinstance {
         }
         return new DBinstanceResponseDTO(dbInstance, externalEndpoint);
     }
+    private Optional<String> extractNamespaceTag(DBinstance dbInstance) {
+        if (dbInstance.getTags() == null || dbInstance.getTags().isEmpty()) {
+            return Optional.empty();
+        }
+
+        return dbInstance.getTags().stream()
+                .filter(tag -> "namespace".equalsIgnoreCase(tag.getKey()))
+                .map(Tag::getValue)
+                .findFirst();
+    }
+    private List<Tag> resolveAndPersistTags(List<Tag> tags) {
+        List<Tag> resolvedTags = new ArrayList<>();
+        for (Tag tag : tags) {
+            Tag existingTag = tagRepository.findByKeyAndValue(tag.getKey(), tag.getValue())
+                    .orElseGet(() -> tagRepository.save(new Tag(null, tag.getKey(), tag.getValue(), new ArrayList<>())));
+            resolvedTags.add(existingTag);
+        }
+        return resolvedTags;
+    }
+
+
+
 }
