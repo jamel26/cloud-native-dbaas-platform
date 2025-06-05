@@ -85,30 +85,34 @@ public class UsageRecordService {
 
     private double getCpuUsage(DBinstance instance) {
         String sanitized = instance.getName().replaceAll("[^a-zA-Z0-9-]", "");
+        String namespace = instance.getNamespace() != null ? instance.getNamespace() : "default";
         String query = String.format(
-                "sum(rate(container_cpu_usage_seconds_total{pod=~\"%s.*\", namespace=\"default\"}[5m]))",
-                sanitized
+                "sum(rate(container_cpu_usage_seconds_total{pod=~\"%s.*\", namespace=\"%s\"}[5m]))",
+                sanitized, namespace
         );
         return queryPrometheus(query);
     }
 
     private long getRamUsage(DBinstance instance) {
         String sanitized = instance.getName().replaceAll("[^a-zA-Z0-9-]", "");
+        String namespace = instance.getNamespace() != null ? instance.getNamespace() : "default";
         String query = String.format(
-                "sum(container_memory_working_set_bytes{pod=~\"%s.*\", namespace=\"default\"})",
-                sanitized
+                "sum(container_memory_working_set_bytes{pod=~\"%s.*\", namespace=\"%s\"})",
+                sanitized, namespace
         );
         return (long) queryPrometheus(query);
     }
 
     private long getStorageUsed(DBinstance instance) {
         String sanitized = instance.getName().replaceAll("[^a-zA-Z0-9-]", "");
+        String namespace = instance.getNamespace() != null ? instance.getNamespace() : "default";
         String query = String.format(
-                "kubelet_volume_stats_used_bytes{persistentvolumeclaim=\"%s-pvc\", namespace=\"default\"}",
-                sanitized
+                "kubelet_volume_stats_used_bytes{persistentvolumeclaim=\"%s-pvc\", namespace=\"%s\"}",
+                sanitized, namespace
         );
         return (long) queryPrometheus(query);
     }
+
 
     private double queryPrometheus(String query) {
         try {

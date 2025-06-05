@@ -37,7 +37,7 @@ variable "backup_enabled" {
 variable "storage_class" {
   description = "Kubernetes storage class to use (e.g., local-path, standard)"
   type        = string
-  default     = "local-path"
+  default     = "longhorn"
 }
 
 variable "expose_external" {

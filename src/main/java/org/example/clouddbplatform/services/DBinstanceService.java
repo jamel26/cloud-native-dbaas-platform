@@ -173,9 +173,9 @@ public class DBinstanceService implements IDBinstance {
         vars.put("storage_size", String.valueOf(db.getStorageSize()));
         vars.put("replica_count", String.valueOf(db.getReplicaCount()));
         vars.put("backup_enabled", String.valueOf(db.isBackupEnabled()));
-        vars.put("storage_class", "local-path");
+        vars.put("storage_class", "longhorn");
         vars.put("expose_external", "true");
-        vars.put("firewall_ip", Optional.ofNullable(db.getFirewallIp()).orElse(""));
+        vars.put("firewall_ip", db.getFirewallIp());
         vars.put("node_port", "0");
         String namespace = extractNamespaceTag(db).orElse("default");
         vars.put("namespace", namespace);
