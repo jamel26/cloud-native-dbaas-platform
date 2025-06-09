@@ -178,4 +178,39 @@ resource "kubernetes_service" "db" {
 
     type = var.expose_external ? "NodePort" : "ClusterIP"
   }
+
 }
+resource "kubernetes_network_policy" "db_firewall" {
+  metadata {
+    name      = "${var.db_name}-firewall"
+    namespace = var.namespace
+  }
+
+  spec {
+    pod_selector {
+      match_labels = {
+        app = var.db_name
+      }
+    }
+
+    policy_types = ["Ingress"]
+
+    ingress {
+      dynamic "from" {
+        for_each = var.firewall_ip
+        content {
+          ip_block {
+            cidr = from.value
+          }
+        }
+      }
+
+      ports {
+        protocol = "TCP"
+        port     = local.db_port
+      }
+    }
+  }
+}
+
+

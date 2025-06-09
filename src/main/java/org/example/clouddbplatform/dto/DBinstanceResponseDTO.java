@@ -5,6 +5,8 @@ import org.example.clouddbplatform.entites.AvailabilityZone;
 import org.example.clouddbplatform.entites.DBinstance;
 import org.example.clouddbplatform.entites.DatabaseType;
 
+import java.util.List;
+
 @Data
 public class DBinstanceResponseDTO {
     private Long idDBinstance;
@@ -16,7 +18,7 @@ public class DBinstanceResponseDTO {
     private Integer storageSize;
     private AvailabilityZone availabilityZone;
     private Boolean backupEnabled;
-    private String firewallIp;
+    private List<String> firewallIps;
     private String status;
     private String createdAt;
     private String externalEndpoint;
@@ -33,7 +35,7 @@ public class DBinstanceResponseDTO {
         this.storageSize = dbInstance.getStorageSize();
         this.availabilityZone = dbInstance.getAvailabilityZone();
         this.backupEnabled = dbInstance.isBackupEnabled();
-        this.firewallIp = dbInstance.getFirewallIp();
+        this.firewallIps = dbInstance.getFirewallIps();
         this.status = dbInstance.getStatus().toString();
         this.createdAt = dbInstance.getCreatedAt().toString();
         this.externalEndpoint = externalEndpoint;

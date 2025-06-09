@@ -53,10 +53,11 @@ variable "node_port" {
 }
 
 variable "firewall_ip" {
-  description = "Optional firewall IP or CIDR block (for auditing or future NetworkPolicy use)"
-  type        = string
-  default     = ""
+  description = "List of IPs or CIDR blocks allowed to access the DB"
+  type        = list(string)
+  default     = []
 }
+
 
 variable "namespace" {
   description = "Kubernetes namespace for isolating the resources"

@@ -56,7 +56,7 @@ public class DBinstanceService implements IDBinstance {
         }
         logger.info("Provisioning DBinstance: name={}, type={}, replicaCount={}, firewallIp={}",
                 dbInstance.getName(), dbInstance.getType(), dbInstance.getReplicaCount(),
-                dbInstance.getFirewallIp() != null ? dbInstance.getFirewallIp() : "none");
+                dbInstance.getFirewallIps() != null ? dbInstance.getFirewallIps() : "none");
 
         extractNamespaceTag(dbInstance).ifPresent(dbInstance::setNamespace);
         DBinstance saved = repository.save(dbInstance);
@@ -157,11 +157,17 @@ public class DBinstanceService implements IDBinstance {
             throw new IllegalArgumentException("Database password is required");
         if (db.getReplicaCount() < 1)
             throw new IllegalArgumentException("Replica count must be at least 1");
-        if (db.getFirewallIp() != null && !db.getFirewallIp().isEmpty()
-                && !IP_CIDR_PATTERN.matcher(db.getFirewallIp()).matches())
-            throw new IllegalArgumentException("Invalid firewall_ip format");
         if (db != null && db.getIdDBinstance() == null && repository.findByName(db.getName()).isPresent())
             throw new IllegalArgumentException("Database name already exists: " + db.getName());
+        if (db.getFirewallIps() != null) {
+            for (String cidr : db.getFirewallIps()) {
+                if (!IP_CIDR_PATTERN.matcher(cidr.trim()).matches()) {
+                    throw new IllegalArgumentException("Invalid CIDR format in firewallIps: " + cidr);
+                }
+            }
+        }
+
+
     }
 
     private Map<String, String> buildVars(DBinstance db) {
@@ -175,10 +181,20 @@ public class DBinstanceService implements IDBinstance {
         vars.put("backup_enabled", String.valueOf(db.isBackupEnabled()));
         vars.put("storage_class", "longhorn");
         vars.put("expose_external", "true");
-        vars.put("firewall_ip", db.getFirewallIp());
         vars.put("node_port", "0");
         String namespace = extractNamespaceTag(db).orElse("default");
         vars.put("namespace", namespace);
+        if (db.getFirewallIps() != null && !db.getFirewallIps().isEmpty()) {
+            String jsonArray = db.getFirewallIps().stream()
+                    .map(String::trim)
+                    .map(ip -> "\"" + ip + "\"")
+                    .collect(Collectors.joining(", ", "[", "]"));
+            vars.put("firewall_ip", jsonArray);
+        } else {
+            vars.put("firewall_ip", "[]");
+        }
+
+
 
         return vars;
     }
@@ -343,8 +359,8 @@ public class DBinstanceService implements IDBinstance {
             db.setDbPassword(updated.getDbPassword());
         }
         db.setBackupEnabled(updated.isBackupEnabled());
-        if (updated.getFirewallIp() != null) {
-            db.setFirewallIp(updated.getFirewallIp());
+        if (updated.getFirewallIps() != null) {
+            db.setFirewallIps(updated.getFirewallIps());
         }
     }
     public DBinstanceResponseDTO buildInstanceResponse(DBinstance dbInstance) {

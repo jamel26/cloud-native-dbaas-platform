@@ -43,7 +43,8 @@ public class DBinstance {
     @NotEmpty
     private String dbPassword;
     private boolean backupEnabled;
-    private String firewallIp;
+    @ElementCollection
+    private List<String> firewallIps = new ArrayList<>();
 
     @Enumerated(EnumType.STRING)
     private DatabaseStatus status;
@@ -155,12 +156,11 @@ public class DBinstance {
         this.backupEnabled = backupEnabled;
     }
 
-    public String getFirewallIp() {
-        return firewallIp;
+    public List<String> getFirewallIps() {
+        return firewallIps;
     }
-
-    public void setFirewallIp(String firewallIp) {
-        this.firewallIp = firewallIp;
+    public void setFirewallIps(List<String> firewallIps) {
+        this.firewallIps = firewallIps;
     }
 
     public DatabaseStatus getStatus() {
