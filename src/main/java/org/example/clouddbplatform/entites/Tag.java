@@ -6,10 +6,8 @@ import lombok.*;
 
 import java.util.List;
 
-@Getter
-@Setter
+
 @NoArgsConstructor
-@AllArgsConstructor
 @Entity
 @Table(name = "tag")
 public class Tag {
@@ -70,5 +68,13 @@ public class Tag {
     public int hashCode() {
         return java.util.Objects.hash(key, value);
     }
+
+    public Tag(Long id, String key, String value, List<DBinstance> taggedDatabases) {
+        this.id = id;
+        this.key = key;
+        this.value = value;
+        this.taggedDatabases = taggedDatabases;
+    }
+
 
 }
