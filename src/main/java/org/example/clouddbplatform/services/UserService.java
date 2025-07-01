@@ -35,6 +35,8 @@ public class UserService implements IUserService {
             response.setEmail(user.getEmail());
             response.setRole(user.getRole());
             response.setApproved(user.isApproved());
+            response.setOrganizationName(user.getOrganizationName());
+            response.setPhoneNumber(user.getPhoneNumber());
             return response;
         }).collect(Collectors.toList());
     }
@@ -69,11 +71,29 @@ public class UserService implements IUserService {
                 .email(signupRequest.getEmail())
                 .name(signupRequest.getName())
                //.lastName(signupRequest.getLastName())
-                //.phoneNumber(signupRequest.getPhoneNumber())
+                .phoneNumber(signupRequest.getPhoneNumber())
                 .password(passwordEncoder.encode(signupRequest.getPassword()))
+                .approved(false)
                 .role(UserRole.CLIENT)
+                .role(UserRole.valueOf(signupRequest.getRole()))
+                .organizationName(signupRequest.getOrganizationName())
                 .build();
 
         return userRepository.save(user);
     }
+
+    @Override
+    public List<UserResponse> getAllUsers() {
+        return userRepository.findAll().stream().map(user -> {
+            UserResponse response = new UserResponse();
+            response.setId(user.getId());
+            response.setName(user.getName());
+            response.setEmail(user.getEmail());
+            response.setRole(user.getRole());
+            response.setApproved(user.isApproved());
+            return response;
+        }).collect(Collectors.toList());
+    }
+
+
 }

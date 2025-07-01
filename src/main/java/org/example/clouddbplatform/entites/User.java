@@ -31,14 +31,23 @@ public class User implements UserDetails {
     @Enumerated(EnumType.STRING)
     private UserRole role;
 
-    private boolean approved = false; // Admin approval required
+    private boolean approved = false; // Admin approval required ana badlatha true
 
     private boolean enabled = true; // Optional: can be used to disable accounts
+    @Column(length = 100)
+    private String organizationName;
+
+    private String phoneNumber;
+
+
     // One user can own many DB instances
     @OneToMany(mappedBy = "owner", cascade = CascadeType.ALL)
     private List<DBinstance> ownedDatabases;
 
     // Shared databases can be implemented later if needed
+    public String getOrganizationName() { return organizationName; }
+    public void setOrganizationName(String organizationName) { this.organizationName = organizationName; }
+
     public Long getId() {
         return id;
     }
@@ -87,6 +96,13 @@ public class User implements UserDetails {
     public void setOwnedDatabases(List<DBinstance> ownedDatabases) {
         this.ownedDatabases = ownedDatabases;
     }
+    public String getPhoneNumber() {
+        return phoneNumber;
+    }
+    public void setPhoneNumber(String phoneNumber) {
+        this.phoneNumber = phoneNumber;
+    }
+
     @Override
     public Collection<? extends GrantedAuthority> getAuthorities() {
         return List.of(new SimpleGrantedAuthority("ROLE_" + role.name()));

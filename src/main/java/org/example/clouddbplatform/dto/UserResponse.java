@@ -10,6 +10,8 @@ public class UserResponse {
     private String email;
     private UserRole role;
     private boolean approved;
+    private String organizationName;
+    private String phoneNumber;
     public Long getId() {
         return id;
     }
@@ -40,4 +42,16 @@ public class UserResponse {
     public void setApproved(boolean approved) {
         this.approved = approved;
 }
+    public String getOrganizationName() {
+        return organizationName;
+    }
+    public void setOrganizationName(String organizationName) {
+        this.organizationName = organizationName;
+    }
+    public String getPhoneNumber() {
+        return phoneNumber;
+    }
+    public void setPhoneNumber(String phoneNumber) {
+        this.phoneNumber = phoneNumber;}
+
 }

@@ -24,7 +24,12 @@ public class SignupRequest {
     @Size(min = 6, max = 100, message = "Password must be between 6 and 100 characters")
     private String password;
 
-//    @NotBlank(message = "Phone number is required")
-//    @Pattern(regexp = "^\\d{8}$", message = "Phone number must be exactly 8 digits")
-//    private String phoneNumber;
+    @NotBlank(message = "Phone number is required")
+    @Pattern(regexp = "^\\d{8}$", message = "Phone number must be exactly 8 digits")
+    private String phoneNumber;
+
+    @NotBlank
+    private String role; // e.g., STUDENT, COMPANY, CLIENT
+
+    private String organizationName;
 }

@@ -60,6 +60,7 @@ public class ApplicationSecurity {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/DataBase/auth/**").permitAll()
                         .requestMatchers("/auth/**").permitAll()
+                        .requestMatchers("/DataBase/**").permitAll()
 
                         //.requestMatchers("/admin/**").hasRole("ADMIN")
                         .anyRequest().authenticated())

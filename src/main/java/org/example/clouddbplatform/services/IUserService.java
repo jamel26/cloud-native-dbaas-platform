@@ -12,4 +12,5 @@ public interface IUserService {
     void rejectUser(Long id);
     User findByEmail(String email);
     User signup(SignupRequest signupRequest);
+    List<UserResponse> getAllUsers();
 }

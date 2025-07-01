@@ -4,6 +4,7 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.example.clouddbplatform.Repositories.UserRepository;
 import org.example.clouddbplatform.entites.User;
 import org.example.clouddbplatform.entites.UserRole;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -20,10 +21,16 @@ import java.util.List;
 @Component
 public class JwtTokenFilter extends OncePerRequestFilter {
     private final JwtUtil jwtUtil;
+    private final UserRepository userRepository;
 
-    public JwtTokenFilter(JwtUtil jwtUtil) {
-        this.jwtUtil = jwtUtil;
-    }
+
+    //    public JwtTokenFilter(JwtUtil jwtUtil) {
+//        this.jwtUtil = jwtUtil;
+//    }
+public JwtTokenFilter(JwtUtil jwtUtil, UserRepository userRepository) {
+    this.jwtUtil = jwtUtil;
+    this.userRepository = userRepository;
+}
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
@@ -49,11 +56,21 @@ public class JwtTokenFilter extends OncePerRequestFilter {
             String email = subject[1];
             String role = jwtUtil.getRole(token);
 
-            User userDetails = User.builder()
-                    .id(userId)
-                    .email(email)
-                    .role(UserRole.valueOf(role))
-                    .build();
+//            User userDetails = User.builder()
+//                    .id(userId)
+//                    .email(email)
+//                    .approved(true)
+//                    .role(UserRole.valueOf(role))
+//                    .build();
+            User userDetails = userRepository.findById(userId)
+                    .orElseThrow(() -> new RuntimeException("User not found"));
+
+            if (!userDetails.isApproved()) {
+                SecurityContextHolder.clearContext();
+                response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                response.getWriter().write("Account not approved yet.");
+                return;
+            }
 
             UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
                     userDetails, null, List.of(new SimpleGrantedAuthority("ROLE_" + role)));
