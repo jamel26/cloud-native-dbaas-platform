@@ -13,6 +13,7 @@ import java.util.List;
 
 @RestController
 @RequestMapping("/api/usage-records")
+@CrossOrigin(origins = "*")
 public class UsageRecordController {
 
     @Autowired

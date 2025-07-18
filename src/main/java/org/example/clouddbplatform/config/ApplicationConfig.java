@@ -2,9 +2,14 @@ package org.example.clouddbplatform.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import org.example.clouddbplatform.Repositories.UserRepository;
+import org.example.clouddbplatform.entites.User;
+import org.example.clouddbplatform.entites.UserRole;
+import org.springframework.boot.CommandLineRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.client.RestTemplate;
 
 @Configuration
@@ -22,5 +27,19 @@ public class ApplicationConfig {
         mapper.registerModule(new JavaTimeModule());
         return mapper;
     }
+    @Bean
+    CommandLineRunner init(UserRepository userRepo, PasswordEncoder encoder) {
+        return args -> {
+            if (userRepo.findByEmail("admin@nextstep.com").isEmpty()) {
+                User admin = new User();
+                admin.setEmail("admin@nextstep.com");
+                admin.setPassword(encoder.encode("admin123"));
+                admin.setRole(UserRole.ADMIN);
+                admin.setApproved(true);
+                userRepo.save(admin);
+            }
+        };
+    }
+
 
 }

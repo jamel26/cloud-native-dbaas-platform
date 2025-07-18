@@ -15,7 +15,8 @@ import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequestMapping("/auth")
-@CrossOrigin(origins="http://localhost:4200")
+@CrossOrigin(origins={"http://localhost:4200",
+        "http://192.168.204.153:30100","http://10.9.21.70:30100"})
 public class AuthController {
 
     private final AuthenticationManager authenticationManager;

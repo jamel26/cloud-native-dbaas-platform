@@ -14,7 +14,8 @@ import java.util.List;
 @RestController
 @RequestMapping("/auth/api/admin")
 @RequiredArgsConstructor
-@CrossOrigin(origins="http://localhost:4200")
+@CrossOrigin(origins={"http://localhost:4200",
+        "http://192.168.204.153:30100","http://10.9.21.70:30100"})
 public class AdminController {
     private final JwtUtil jwtUtil;
     private final IUserService userService;

@@ -3,6 +3,7 @@ package org.example.clouddbplatform.securityJWT;
 import org.example.clouddbplatform.Repositories.UserRepository;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -49,7 +50,7 @@ public class ApplicationSecurity {
         http
                 .cors(cors -> cors.configurationSource(request -> {
                     CorsConfiguration config = new CorsConfiguration();
-                    config.setAllowedOrigins(List.of("http://localhost:4200"));
+                    config.setAllowedOrigins(List.of("http://10.9.21.70:30100"));
                     config.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
                     config.setAllowedHeaders(List.of("*"));
                     config.setAllowCredentials(true);
@@ -59,8 +60,11 @@ public class ApplicationSecurity {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/DataBase/auth/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/DataBase/auth/signup").permitAll()
                         .requestMatchers("/auth/**").permitAll()
+                        .requestMatchers("/DataBase/api/usage-records/**").permitAll()
                         .requestMatchers("/DataBase/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/DataBase/auth/login").permitAll()
 
                         //.requestMatchers("/admin/**").hasRole("ADMIN")
                         .anyRequest().authenticated())

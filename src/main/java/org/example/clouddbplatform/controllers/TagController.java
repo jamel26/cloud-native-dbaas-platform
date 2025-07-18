@@ -12,6 +12,8 @@ import java.util.List;
 @RestController
 @AllArgsConstructor
 @RequestMapping("/api/tag")
+@CrossOrigin(origins = "*")
+
 public class TagController {
     @Autowired
     private TagService tagService;
