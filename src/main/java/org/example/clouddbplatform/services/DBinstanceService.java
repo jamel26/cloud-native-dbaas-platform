@@ -23,6 +23,7 @@ import java.util.stream.Collectors;
 
 @Service
 public class DBinstanceService implements IDBinstance {
+    // Regex pattern to validate IP or CIDR format
     private static final Pattern IP_CIDR_PATTERN = Pattern.compile(
             "^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\\.){3}"
                     + "([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])(/([0-9]|[1-2][0-9]|3[0-2]))?$");
@@ -47,7 +48,9 @@ public class DBinstanceService implements IDBinstance {
 
     @Override
     public DBinstance provision(DBinstance dbInstance) throws IOException {
-        //validateInput(dbInstance);
+        // IMPORTANT: Uncommented this line to enable input validation.
+        // This will prevent invalid firewall IPs (including empty strings) from reaching Terraform.
+        validateInput(dbInstance);
         dbInstance.setStatus(DatabaseStatus.PENDING);
         dbInstance.setCreatedAt(LocalDateTime.now());
         if (dbInstance.getTags() != null && !dbInstance.getTags().isEmpty()) {
@@ -122,6 +125,8 @@ public class DBinstanceService implements IDBinstance {
             if (updated.getName() != null && !updated.getName().isEmpty() && !updated.getName().equals(db.getName())) {
                 throw new IllegalArgumentException("Changing database name is not supported due to Terraform state dependency");
             }
+            // Ensure validation is also called during updates
+            validateInput(updated); // Added validation for update operations
             updateDatabaseFields(db, updated);
             db.setStatus(DatabaseStatus.PENDING);
 
@@ -161,13 +166,12 @@ public class DBinstanceService implements IDBinstance {
             throw new IllegalArgumentException("Database name already exists: " + db.getName());
         if (db.getFirewallIps() != null) {
             for (String cidr : db.getFirewallIps()) {
-                if (!IP_CIDR_PATTERN.matcher(cidr.trim()).matches()) {
-                    throw new IllegalArgumentException("Invalid CIDR format in firewallIps: " + cidr);
+                // Modified: Explicitly check for null or empty string before pattern matching
+                if (cidr == null || cidr.trim().isEmpty() || !IP_CIDR_PATTERN.matcher(cidr.trim()).matches()) {
+                    throw new IllegalArgumentException("Invalid CIDR format in firewallIps: '" + cidr + "' is not a valid IP or CIDR.");
                 }
             }
         }
-
-
     }
 
     private Map<String, String> buildVars(DBinstance db) {
@@ -184,17 +188,21 @@ public class DBinstanceService implements IDBinstance {
         vars.put("node_port", "0");
         String namespace = extractNamespaceTag(db).orElse("default");
         vars.put("namespace", namespace);
+
         if (db.getFirewallIps() != null && !db.getFirewallIps().isEmpty()) {
+            // Filter out any null or empty strings before joining
             String jsonArray = db.getFirewallIps().stream()
-                    .map(String::trim)
-                    .map(ip -> "\"" + ip + "\"")
+                    .filter(Objects::nonNull) // Ensure no null elements are processed
+                    .map(String::trim)        // Trim whitespace
+                    .filter(ip -> !ip.isEmpty()) // Ensure no empty strings remain after trimming
+                    .map(ip -> "\"" + ip + "\"") // Wrap each valid IP/CIDR in quotes for Terraform's list parsing
                     .collect(Collectors.joining(", ", "[", "]"));
             vars.put("firewall_ip", jsonArray);
         } else {
+            // If firewallIps is null or empty, ensure Terraform receives an empty list.
+            // This aligns with the `default = []` in variables.tf
             vars.put("firewall_ip", "[]");
         }
-
-
 
         return vars;
     }
@@ -204,17 +212,21 @@ public class DBinstanceService implements IDBinstance {
         Path instancesBaseDir = Paths.get(INSTANCES_DIR);
         Files.createDirectories(instancesBaseDir);
         if (Files.exists(instPath)) {
+            // Clean up existing instance directory if it exists, to ensure a fresh start
             deleteDirectory(new File(instanceDir));
         }
         Files.createDirectories(instPath);
 
+        // Copy Terraform configuration files to the instance-specific directory
         for (String f : List.of("main.tf", "variables.tf", "outputs.tf")) {
             Path source = Paths.get(TERRAFORM_DIR, f);
             Path destination = instPath.resolve(f);
             Files.copy(source, destination, StandardCopyOption.REPLACE_EXISTING);
         }
 
+        // Initialize Terraform backend
         runTerraformCommand(new String[]{"terraform", "init", "-backend=false"}, new File(instanceDir), "Terraform init");
+        // Apply Terraform configuration with the built variables
         applyTerraformVars(instanceDir, buildVars(db));
     }
 
@@ -223,7 +235,7 @@ public class DBinstanceService implements IDBinstance {
         cmd.add("terraform");
         cmd.add("apply");
         cmd.add("-auto-approve");
-        cmd.add("-input=false");
+        cmd.add("-input=false"); // Prevent Terraform from prompting for input
         vars.forEach((k, v) -> {
             cmd.add("-var");
             cmd.add(k + "=" + v);
@@ -236,12 +248,13 @@ public class DBinstanceService implements IDBinstance {
         cmd.add("terraform");
         cmd.add("destroy");
         cmd.add("-auto-approve");
-        cmd.add("-input=false");
+        cmd.add("-input=false"); // Prevent Terraform from prompting for input
         vars.forEach((k, v) -> {
             cmd.add("-var");
             cmd.add(k + "=" + v);
         });
         runTerraformCommand(cmd.toArray(new String[0]), new File(instanceDir), "Terraform destroy");
+        // Clean up the instance directory after successful destruction
         deleteDirectory(new File(instanceDir));
     }
 
@@ -249,20 +262,22 @@ public class DBinstanceService implements IDBinstance {
         try {
             ProcessBuilder pb = new ProcessBuilder(command);
             pb.directory(dir);
+            // Set KUBECONFIG environment variable for kubectl commands within Terraform
             pb.environment().put("KUBECONFIG", KUBECONFIG_PATH);
-            pb.redirectErrorStream(true);
+            pb.redirectErrorStream(true); // Merge stderr into stdout
             Process p = pb.start();
             StringBuilder output = new StringBuilder();
             try (Scanner sc = new Scanner(p.getInputStream())) {
                 while (sc.hasNextLine()) {
                     String line = sc.nextLine();
                     output.append(line).append("\n");
-                    logger.info("{}: {}", description, line);
+                    logger.info("{}: {}", description, line); // Log Terraform output
                 }
             }
             int exitCode = p.waitFor();
             if (exitCode != 0) {
-                throw new RuntimeException(description + " failed with exit code " + exitCode);
+                // If Terraform command fails, throw a runtime exception with the output
+                throw new RuntimeException(description + " failed with exit code " + exitCode + "\nOutput:\n" + output.toString());
             }
         } catch (Exception e) {
             throw new RuntimeException(description + " failed: " + e.getMessage(), e);
@@ -287,7 +302,7 @@ public class DBinstanceService implements IDBinstance {
 
         int exitCode = process.waitFor();
         if (exitCode != 0) {
-            throw new RuntimeException(description + " failed with exit code " + exitCode);
+            throw new RuntimeException(description + " failed with exit code " + exitCode + "\nOutput:\n" + output.toString());
         }
 
         return output.toString();
@@ -324,13 +339,14 @@ public class DBinstanceService implements IDBinstance {
             int exitCode = process.waitFor();
             if (exitCode == 0) {
                 String nodeIp = nodeOutput.toString().trim().replace("'", "");
+                // These node ports are hardcoded, consider making them configurable or dynamic if needed
                 String nodePort = dbInstance.getType().equals(DatabaseType.POSTGRESQL) ? "30432" : "30306";
                 return nodeIp + ":" + nodePort;
             }
         } catch (Exception e) {
             logger.warn("Failed to resolve node port: {}", e.getMessage());
         }
-        return "localhost:30306";
+        return "localhost:30306"; // Fallback
     }
 
     private String buildConnectionString(DBinstance dbInstance, String externalEndpoint) {
@@ -343,6 +359,7 @@ public class DBinstanceService implements IDBinstance {
     }
 
     private void updateDatabaseFields(DBinstance db, DBinstance updated) {
+        // Only update fields if the new value is not null and, for strings, not empty
         if (updated.getType() != null) {
             db.setType(updated.getType());
         }
@@ -360,6 +377,7 @@ public class DBinstanceService implements IDBinstance {
         }
         db.setBackupEnabled(updated.isBackupEnabled());
         if (updated.getFirewallIps() != null) {
+            // The validation in validateInput() should ensure this list is clean
             db.setFirewallIps(updated.getFirewallIps());
         }
     }
@@ -369,6 +387,7 @@ public class DBinstanceService implements IDBinstance {
         File outputFile = new File(instanceDir + "/terraform.tfstate");
         if (outputFile.exists()) {
             try {
+                // Read Terraform state to get outputs
                 String tfState = Files.readString(Paths.get(outputFile.getPath()));
                 Map<String, Object> state = objectMapper.readValue(tfState, Map.class);
                 Map<String, Object> outputs = (Map<String, Object>) state.get("outputs");
@@ -403,7 +422,4 @@ public class DBinstanceService implements IDBinstance {
         }
         return resolvedTags;
     }
-
-
-
 }

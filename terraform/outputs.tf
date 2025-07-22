@@ -1,7 +1,7 @@
 variable "external_ip" {
   description = "External IP used for NodePort access (used in connection string)"
   type        = string
-  default     = "192.168.204.153"
+  default     = "10.9.21.70"
 }
 
 output "external_endpoint" {
