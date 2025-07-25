@@ -64,7 +64,15 @@ public class ApplicationSecurity {
                         .requestMatchers("/auth/**").permitAll()
                         .requestMatchers("/DataBase/api/usage-records/**").permitAll()
                         .requestMatchers("/DataBase/**").permitAll()
+                        .requestMatchers("/DataBase/api/tag/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/DataBase/auth/login").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/DataBase/api/tag/createTag").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/DataBase/api/dbinstances/start/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/DataBase/api/dbinstances/stop/**").permitAll()
+
+
+
+
 
                         //.requestMatchers("/admin/**").hasRole("ADMIN")
                         .anyRequest().authenticated())

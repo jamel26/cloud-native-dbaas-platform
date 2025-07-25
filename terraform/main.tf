@@ -173,7 +173,6 @@ resource "kubernetes_service" "db" {
       protocol    = "TCP"
       port        = local.db_port
       target_port = local.db_port
-      node_port   = var.expose_external ? var.node_port : null
     }
 
     type = var.expose_external ? "NodePort" : "ClusterIP"

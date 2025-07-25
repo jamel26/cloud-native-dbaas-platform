@@ -63,4 +63,16 @@ public class DBinstanceController {
             return ResponseEntity.notFound().build();
         }
     }
+    @PutMapping("/stop/{id}")
+    public ResponseEntity<DBinstance> stopInstance(@PathVariable Long id) {
+        DBinstance stopped = service.scaleInstance(id, 0);
+        return ResponseEntity.ok(stopped);
+    }
+
+    @PutMapping("/start/{id}")
+    public ResponseEntity<DBinstance> startInstance(@PathVariable Long id) {
+        DBinstance started = service.scaleInstance(id, null); // null means restore previous value
+        return ResponseEntity.ok(started);
+    }
+
 }

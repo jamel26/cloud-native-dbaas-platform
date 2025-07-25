@@ -1,5 +1,5 @@
 package org.example.clouddbplatform.entites;
 
 public enum DatabaseStatus {
-    PENDING, ACTIVE, DELETED,
+    PENDING, ACTIVE, DELETED, STOPPED
 }

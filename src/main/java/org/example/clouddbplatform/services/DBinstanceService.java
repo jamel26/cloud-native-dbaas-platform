@@ -185,7 +185,6 @@ public class DBinstanceService implements IDBinstance {
         vars.put("backup_enabled", String.valueOf(db.isBackupEnabled()));
         vars.put("storage_class", "longhorn");
         vars.put("expose_external", "true");
-        vars.put("node_port", "0");
         String namespace = extractNamespaceTag(db).orElse("default");
         vars.put("namespace", namespace);
 
@@ -324,30 +323,57 @@ public class DBinstanceService implements IDBinstance {
 
     private String resolveNodePort(DBinstance dbInstance) {
         try {
+            // 1. Get the IP of the first node
             ProcessBuilder pbNode = new ProcessBuilder(
                     "kubectl", "--kubeconfig=" + KUBECONFIG_PATH, "get", "nodes",
-                    "-o", "jsonpath='{.items[0].status.addresses[0].address}'"
+                    "-o", "jsonpath={.items[0].status.addresses[0].address}"
             );
             pbNode.redirectErrorStream(true);
-            Process process = pbNode.start();
+            Process nodeProcess = pbNode.start();
             StringBuilder nodeOutput = new StringBuilder();
-            try (Scanner scanner = new Scanner(process.getInputStream())) {
+            try (Scanner scanner = new Scanner(nodeProcess.getInputStream())) {
                 while (scanner.hasNextLine()) {
                     nodeOutput.append(scanner.nextLine());
                 }
             }
-            int exitCode = process.waitFor();
-            if (exitCode == 0) {
-                String nodeIp = nodeOutput.toString().trim().replace("'", "");
-                // These node ports are hardcoded, consider making them configurable or dynamic if needed
-                String nodePort = dbInstance.getType().equals(DatabaseType.POSTGRESQL) ? "30432" : "30306";
-                return nodeIp + ":" + nodePort;
+            int exitNode = nodeProcess.waitFor();
+            if (exitNode != 0) {
+                throw new RuntimeException("Failed to get node IP address");
             }
+            String nodeIp = nodeOutput.toString().trim();
+
+            // 2. Get the dynamically assigned nodePort of the service
+            String namespace = extractNamespaceTag(dbInstance).orElse("default");
+            String serviceName = dbInstance.getName();
+
+            ProcessBuilder pbPort = new ProcessBuilder(
+                    "kubectl", "--kubeconfig=" + KUBECONFIG_PATH, "-n", namespace,
+                    "get", "svc", serviceName,
+                    "-o", "jsonpath={.spec.ports[0].nodePort}"
+            );
+            pbPort.redirectErrorStream(true);
+            Process portProcess = pbPort.start();
+            StringBuilder portOutput = new StringBuilder();
+            try (Scanner scanner = new Scanner(portProcess.getInputStream())) {
+                while (scanner.hasNextLine()) {
+                    portOutput.append(scanner.nextLine());
+                }
+            }
+            int exitPort = portProcess.waitFor();
+            if (exitPort != 0) {
+                throw new RuntimeException("Failed to get service nodePort");
+            }
+            String nodePort = portOutput.toString().trim();
+
+            return nodeIp + ":" + nodePort;
+
         } catch (Exception e) {
-            logger.warn("Failed to resolve node port: {}", e.getMessage());
+            logger.warn("Failed to dynamically resolve nodePort: {}", e.getMessage());
+            return "localhost:30306"; // fallback default port
         }
-        return "localhost:30306"; // Fallback
     }
+
+
 
     private String buildConnectionString(DBinstance dbInstance, String externalEndpoint) {
         String host = externalEndpoint.split(":")[0];
@@ -422,4 +448,25 @@ public class DBinstanceService implements IDBinstance {
         }
         return resolvedTags;
     }
+    //new added for stop and start the database
+    public DBinstance scaleInstance(Long id, Integer targetReplicaCount) {
+        return repository.findById(id).map(db -> {
+            String instanceDir = INSTANCES_DIR + "/" + db.getName();
+            if (!Files.exists(Paths.get(instanceDir))) {
+                throw new RuntimeException("Terraform state directory not found for instance: " + db.getName());
+            }
+
+            int newReplicaCount = (targetReplicaCount != null) ? targetReplicaCount : Math.max(1, db.getReplicaCount());
+
+            db.setReplicaCount(newReplicaCount);
+            db.setStatus(newReplicaCount == 0 ? DatabaseStatus.STOPPED : DatabaseStatus.ACTIVE);
+            DBinstance saved = repository.save(db);
+
+            Map<String, String> vars = buildVars(saved);
+            applyTerraformVars(instanceDir, vars);
+
+            return repository.save(saved);
+        }).orElseThrow(() -> new RuntimeException("DBInstance not found with id " + id));
+    }
+
 }

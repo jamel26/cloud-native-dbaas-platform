@@ -46,11 +46,7 @@ variable "expose_external" {
   default     = true
 }
 
-variable "node_port" {
-  description = "NodePort to expose the database externally (0 for auto-assignment)"
-  type        = number
-  default     = 0
-}
+
 
 variable "firewall_ip" {
   description = "List of IPs or CIDR blocks allowed to access the DB"
