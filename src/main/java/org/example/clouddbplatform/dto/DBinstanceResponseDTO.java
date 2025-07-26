@@ -24,6 +24,8 @@ public class DBinstanceResponseDTO {
     private String externalEndpoint;
     private String connectionString;
     private String phpMyAdminUrl;
+    private Integer maxConnections;
+    private String namespace;
 
     public DBinstanceResponseDTO(DBinstance dbInstance, String externalEndpoint) {
         this.idDBinstance = dbInstance.getIdDBinstance().longValue();
@@ -39,6 +41,8 @@ public class DBinstanceResponseDTO {
         this.status = dbInstance.getStatus().toString();
         this.createdAt = dbInstance.getCreatedAt().toString();
         this.externalEndpoint = externalEndpoint;
+        this.maxConnections = dbInstance.getMaxConnections();
+        this.namespace = dbInstance.getNamespace();
 
         // Build connection string
         if (externalEndpoint != null) {
@@ -52,7 +56,7 @@ public class DBinstanceResponseDTO {
 
         // Build phpMyAdmin URL (only for MySQL)
         if (externalEndpoint != null && dbInstance.getType() == DatabaseType.MYSQL) {
-            this.phpMyAdminUrl = "http://192.168.204.153:30081/index.php?db=" + dbInstance.getName() + "&pma_username=" + dbInstance.getDbUsername();
+            this.phpMyAdminUrl = "http://10.9.21.70:30081/index.php?db=" + dbInstance.getName() + "&pma_username=" + dbInstance.getDbUsername();
         } else {
             this.phpMyAdminUrl = null;
         }

@@ -11,7 +11,6 @@ provider "kubernetes" {
   config_path = "/app/kubeconfig/config"
 }
 
-# Conditionally create namespace (skip if "default")
 resource "kubernetes_namespace" "db_namespace" {
   count = var.namespace == "default" ? 0 : 1
 
@@ -114,6 +113,16 @@ resource "kubernetes_deployment" "db" {
             name  = local.db_name_env
             value = var.db_name
           }
+          # Inject max_connections only for MySQL or PostgreSQL
+          dynamic "env" {
+            for_each = var.db_type == "postgresql" || var.db_type == "mysql" ? [1] : []
+            content {
+              name = var.db_type == "postgresql" ? "POSTGRES_MAX_CONNECTIONS" : "MYSQL_MAX_CONNECTIONS"
+              value = tostring(var.db_max_connections)
+            }
+          }
+
+
 
           port {
             container_port = local.db_port

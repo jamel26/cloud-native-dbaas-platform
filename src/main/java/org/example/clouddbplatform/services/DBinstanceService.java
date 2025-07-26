@@ -60,6 +60,7 @@ public class DBinstanceService implements IDBinstance {
         logger.info("Provisioning DBinstance: name={}, type={}, replicaCount={}, firewallIp={}",
                 dbInstance.getName(), dbInstance.getType(), dbInstance.getReplicaCount(),
                 dbInstance.getFirewallIps() != null ? dbInstance.getFirewallIps() : "none");
+                dbInstance.getMaxConnections();
 
         extractNamespaceTag(dbInstance).ifPresent(dbInstance::setNamespace);
         DBinstance saved = repository.save(dbInstance);
@@ -126,6 +127,7 @@ public class DBinstanceService implements IDBinstance {
                 throw new IllegalArgumentException("Changing database name is not supported due to Terraform state dependency");
             }
             // Ensure validation is also called during updates
+            validateMaxConnections(updated.getMaxConnections());
             validateInput(updated); // Added validation for update operations
             updateDatabaseFields(db, updated);
             db.setStatus(DatabaseStatus.PENDING);
@@ -172,6 +174,7 @@ public class DBinstanceService implements IDBinstance {
                 }
             }
         }
+
     }
 
     private Map<String, String> buildVars(DBinstance db) {
@@ -187,9 +190,10 @@ public class DBinstanceService implements IDBinstance {
         vars.put("expose_external", "true");
         String namespace = extractNamespaceTag(db).orElse("default");
         vars.put("namespace", namespace);
+        vars.put("db_max_connections", String.valueOf(db.getMaxConnections() != null ? db.getMaxConnections() : 100));
+
 
         if (db.getFirewallIps() != null && !db.getFirewallIps().isEmpty()) {
-            // Filter out any null or empty strings before joining
             String jsonArray = db.getFirewallIps().stream()
                     .filter(Objects::nonNull) // Ensure no null elements are processed
                     .map(String::trim)        // Trim whitespace
@@ -198,8 +202,6 @@ public class DBinstanceService implements IDBinstance {
                     .collect(Collectors.joining(", ", "[", "]"));
             vars.put("firewall_ip", jsonArray);
         } else {
-            // If firewallIps is null or empty, ensure Terraform receives an empty list.
-            // This aligns with the `default = []` in variables.tf
             vars.put("firewall_ip", "[]");
         }
 
@@ -406,6 +408,9 @@ public class DBinstanceService implements IDBinstance {
             // The validation in validateInput() should ensure this list is clean
             db.setFirewallIps(updated.getFirewallIps());
         }
+        if (updated.getMaxConnections() != null) {
+            db.setMaxConnections(updated.getMaxConnections());
+        }
     }
     public DBinstanceResponseDTO buildInstanceResponse(DBinstance dbInstance) {
         String externalEndpoint = null;
@@ -467,6 +472,19 @@ public class DBinstanceService implements IDBinstance {
 
             return repository.save(saved);
         }).orElseThrow(() -> new RuntimeException("DBInstance not found with id " + id));
+    }
+
+
+    private void validateMaxConnections(Integer maxConnections) {
+        if (maxConnections == null) {
+            return;
+        }
+        if (maxConnections < 10) {
+            throw new IllegalArgumentException("Max connections must be at least 10.");
+        }
+        if (maxConnections > 100) {
+            throw new IllegalArgumentException("Max connections cannot exceed 1000.");
+        }
     }
 
 }

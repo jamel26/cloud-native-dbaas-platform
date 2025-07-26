@@ -45,6 +45,12 @@ variable "expose_external" {
   type        = bool
   default     = true
 }
+variable "db_max_connections" {
+  description = "Maximum number of database connections"
+  type        = number
+  default     = 50
+}
+
 
 
 

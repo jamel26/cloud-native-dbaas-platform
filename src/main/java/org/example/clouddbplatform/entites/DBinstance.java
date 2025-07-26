@@ -59,7 +59,8 @@ public class DBinstance {
     private LocalDateTime deletedAt;
     @Column(name = "namespace")
     private String namespace;
-
+    @Column(name = "max_connections")
+    private Integer maxConnections = 50;
 
 
     // === RELATIONSHIPS ===
@@ -219,5 +220,11 @@ public class DBinstance {
         this.tags = tags;
     }
 
+    public Integer getMaxConnections() {
+        return maxConnections;
+    }
 
+    public void setMaxConnections(Integer maxConnections) {
+        this.maxConnections = maxConnections;
+    }
 }
