@@ -62,6 +62,16 @@ public class DBinstance {
     @Column(name = "max_connections")
     private Integer maxConnections = 50;
 
+    @ManyToOne
+    private Plan plan;
+
+    @Enumerated(EnumType.STRING)
+    private BillingMode billingMode = BillingMode.PAYG;
+
+    private LocalDateTime lastInvoicedAt;
+    private LocalDateTime terminatedAt;
+
+
 
     // === RELATIONSHIPS ===
 
@@ -227,4 +237,54 @@ public class DBinstance {
     public void setMaxConnections(Integer maxConnections) {
         this.maxConnections = maxConnections;
     }
+
+    public BillingMode getBillingMode() {
+        return billingMode;
+    }
+
+    public void setBillingMode(BillingMode billingMode) {
+        this.billingMode = billingMode;
+    }
+
+    public Plan getPlan() {
+        return plan;
+    }
+
+    public void setPlan(Plan plan) {
+        this.plan = plan;
+    }
+
+    public LocalDateTime getLastInvoicedAt() {
+        return lastInvoicedAt;
+    }
+
+    public void setLastInvoicedAt(LocalDateTime lastInvoicedAt) {
+        this.lastInvoicedAt = lastInvoicedAt;
+    }
+
+    public LocalDateTime getTerminatedAt() {
+        return terminatedAt;
+    }
+
+    public void setTerminatedAt(LocalDateTime terminatedAt) {
+        this.terminatedAt = terminatedAt;
+    }
+
+    public User getOwner() {
+        return owner;
+    }
+
+    public void setOwner(User owner) {
+        this.owner = owner;
+    }
+
+    public List<UsageRecord> getUsageRecords() {
+        return usageRecords;
+    }
+
+    public void setUsageRecords(List<UsageRecord> usageRecords) {
+        this.usageRecords = usageRecords;
+    }
+
+
 }

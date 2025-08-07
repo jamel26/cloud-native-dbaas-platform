@@ -69,6 +69,11 @@ public class ApplicationSecurity {
                         .requestMatchers(HttpMethod.POST, "/DataBase/api/tag/createTag").permitAll()
                         .requestMatchers(HttpMethod.POST, "/DataBase/api/dbinstances/start/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/DataBase/api/dbinstances/stop/**").permitAll()
+                        .requestMatchers("/DataBase/api/billing/**").permitAll()
+                        .requestMatchers("/DataBase/api/invoices/**").permitAll()
+                        .requestMatchers("/DataBase/api/plans/**").permitAll()
+
+
 
 
 

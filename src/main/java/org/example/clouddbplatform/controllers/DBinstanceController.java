@@ -1,14 +1,18 @@
 package org.example.clouddbplatform.controllers;
 
 import org.example.clouddbplatform.entites.DBinstance;
+import org.example.clouddbplatform.entites.User;
 import org.example.clouddbplatform.services.DBinstanceService;
 import org.example.clouddbplatform.dto.DBinstanceResponseDTO;
+import org.example.clouddbplatform.services.UserService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.security.Principal;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/api/dbinstances")
@@ -17,9 +21,13 @@ public class DBinstanceController {
 
     @Autowired
     private DBinstanceService service;
+    @Autowired
+    private UserService userService;
 
     @PostMapping("/provision")
-    public ResponseEntity<DBinstanceResponseDTO> provision(@RequestBody DBinstance dbInstance) throws Exception {
+    public ResponseEntity<DBinstanceResponseDTO> provision(@RequestBody DBinstance dbInstance , Principal principal) throws Exception {
+        User user = userService.findByEmail(principal.getName());
+        dbInstance.setOwner(user);
         DBinstance provisioned = service.provision(dbInstance);
         DBinstanceResponseDTO response = service.buildInstanceResponse(provisioned);
         return ResponseEntity.ok(response); // ✅ Return enriched response
@@ -27,10 +35,12 @@ public class DBinstanceController {
 
 
     @GetMapping("/getAllInstances")
-    public ResponseEntity<List<DBinstanceResponseDTO>> getAllInstances() {
-        List<DBinstanceResponseDTO> responses = service.getAllInstances().stream()
-                .map(instance -> service.buildInstanceResponse(instance))
-                .toList();
+    public ResponseEntity<List<DBinstanceResponseDTO>> getAllInstances(Principal principal) {
+        User user = userService.findByEmail(principal.getName());
+        List<DBinstanceResponseDTO> responses = user.getOwnedDatabases().stream()
+                .filter(instance -> instance.getDeletedAt() == null) // Filter out soft-deleted instances
+                .map(service::buildInstanceResponse)
+                .collect(Collectors.toList());
         return ResponseEntity.ok(responses);
     }
 

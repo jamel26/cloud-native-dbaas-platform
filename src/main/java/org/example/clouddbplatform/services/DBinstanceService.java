@@ -4,15 +4,17 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.example.clouddbplatform.Repositories.DatabaseInstanceRepository;
 import org.example.clouddbplatform.Repositories.TagRepository;
 import org.example.clouddbplatform.dto.DBinstanceResponseDTO;
-import org.example.clouddbplatform.entites.DBinstance;
-import org.example.clouddbplatform.entites.Tag;
-import org.example.clouddbplatform.entites.DatabaseStatus;
-import org.example.clouddbplatform.entites.DatabaseType;
+import org.example.clouddbplatform.entites.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+// NEW IMPORT: ApplicationEventPublisher
+import org.springframework.context.ApplicationEventPublisher;
+// NEW IMPORT: The custom event class
+import org.example.clouddbplatform.events.DBinstanceDeletedEvent;
 
 import java.io.*;
 import java.nio.file.*;
@@ -44,12 +46,19 @@ public class DBinstanceService implements IDBinstance {
     private ObjectMapper objectMapper;
     @Autowired
     private TagRepository tagRepository;
+    // REMOVED THE CIRCULAR DEPENDENCY
+    // @Autowired
+    // private BillingService billingService;
+    // NEW: Inject the event publisher instead
+    @Autowired
+    private ApplicationEventPublisher eventPublisher;
+
+    @Autowired // Add this to inject the UserService
+    private UserService userService;
 
 
     @Override
     public DBinstance provision(DBinstance dbInstance) throws IOException {
-        // IMPORTANT: Uncommented this line to enable input validation.
-        // This will prevent invalid firewall IPs (including empty strings) from reaching Terraform.
         validateInput(dbInstance);
         dbInstance.setStatus(DatabaseStatus.PENDING);
         dbInstance.setCreatedAt(LocalDateTime.now());
@@ -57,10 +66,15 @@ public class DBinstanceService implements IDBinstance {
             List<Tag> resolvedTags = resolveAndPersistTags(dbInstance.getTags());
             dbInstance.setTags(resolvedTags);
         }
+
+        if (dbInstance.getOwner() == null) {
+            throw new IllegalArgumentException("Database instance must have an owner.");
+        }
+
         logger.info("Provisioning DBinstance: name={}, type={}, replicaCount={}, firewallIp={}",
                 dbInstance.getName(), dbInstance.getType(), dbInstance.getReplicaCount(),
                 dbInstance.getFirewallIps() != null ? dbInstance.getFirewallIps() : "none");
-                dbInstance.getMaxConnections();
+        dbInstance.getMaxConnections();
 
         extractNamespaceTag(dbInstance).ifPresent(dbInstance::setNamespace);
         DBinstance saved = repository.save(dbInstance);
@@ -117,6 +131,7 @@ public class DBinstanceService implements IDBinstance {
     }
 
     @Override
+    @Transactional
     public DBinstance updateInstance(Long id, DBinstance updated) {
         return repository.findById(id).map(db -> {
             String instanceDir = INSTANCES_DIR + "/" + db.getName();
@@ -139,17 +154,27 @@ public class DBinstanceService implements IDBinstance {
         }).orElseThrow(() -> new RuntimeException("DBInstance not found with id " + id));
     }
 
+    @Override
+    @Transactional
     public void deleteInstance(Long id) {
         DBinstance db = repository.findById(id)
                 .orElseThrow(() -> new RuntimeException("DBInstance not found with id " + id));
 
+        // NEW: Publish a DBinstanceDeletedEvent instead of calling billingService directly.
+        eventPublisher.publishEvent(new DBinstanceDeletedEvent(this, db.getIdDBinstance().longValue()));
         db.setStatus(DatabaseStatus.DELETED);
         db.setDeletedAt(LocalDateTime.now());
-        repository.save(db);
+        repository.save(db); // Save the soft-deleted status
 
         // Optional: Clean up the K8s resources but keep DBinstance for tracking
         String instanceDir = INSTANCES_DIR + "/" + db.getName();
-        destroyTerraform(instanceDir, buildVars(db));
+        try {
+            destroyTerraform(instanceDir, buildVars(db));
+            logger.info("Terraform resources destroyed for instance: {}", db.getName());
+        } catch (Exception e) {
+            logger.error("Failed to destroy Terraform resources for {}: {}", db.getName(), e.getMessage(), e);
+
+        }
     }
 
 
