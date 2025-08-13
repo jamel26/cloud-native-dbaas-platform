@@ -7,8 +7,6 @@ import jakarta.persistence.Id;
 import lombok.AllArgsConstructor;
 import lombok.NoArgsConstructor;
 
-import java.math.BigDecimal;
-
 @NoArgsConstructor
 @Entity
 @AllArgsConstructor
@@ -24,51 +22,21 @@ public class PriceConfig {
 
     private String currency = "TND";
 
-    public Long getId() {
-        return id;
-    }
+    public Long getId() { return id; }
+    public void setId(Long id) { this.id = id; }
 
-    public void setId(Long id) {
-        this.id = id;
-    }
+    public double getCpuPricePerCoreHour() { return cpuPricePerCoreHour; }
+    public void setCpuPricePerCoreHour(double cpuPricePerCoreHour) { this.cpuPricePerCoreHour = cpuPricePerCoreHour; }
 
-    public double getCpuPricePerCoreHour() {
-        return cpuPricePerCoreHour;
-    }
+    public double getRamPricePerGbHour() { return ramPricePerGbHour; }
+    public void setRamPricePerGbHour(double ramPricePerGbHour) { this.ramPricePerGbHour = ramPricePerGbHour; }
 
-    public void setCpuPricePerCoreHour(double cpuPricePerCoreHour) {
-        this.cpuPricePerCoreHour = cpuPricePerCoreHour;
-    }
+    public double getStoragePricePerGbMonth() { return storagePricePerGbMonth; }
+    public void setStoragePricePerGbMonth(double storagePricePerGbMonth) { this.storagePricePerGbMonth = storagePricePerGbMonth; }
 
-    public double getRamPricePerGbHour() {
-        return ramPricePerGbHour;
-    }
+    public String getCurrency() { return currency; }
+    public void setCurrency(String currency) { this.currency = currency; }
 
-    public void setRamPricePerGbHour(double ramPricePerGbHour) {
-        this.ramPricePerGbHour = ramPricePerGbHour;
-    }
-
-    public double getStoragePricePerGbMonth() {
-        return storagePricePerGbMonth;
-    }
-
-    public void setStoragePricePerGbMonth(double storagePricePerGbMonth) {
-        this.storagePricePerGbMonth = storagePricePerGbMonth;
-    }
-
-    public String getCurrency() {
-        return currency;
-    }
-
-    public void setCurrency(String currency) {
-        this.currency = currency;
-    }
-
-    public boolean isActive() {
-        return active;
-    }
-
-    public void setActive(boolean active) {
-        this.active = active;
-    }
+    public boolean isActive() { return active; }
+    public void setActive(boolean active) { this.active = active; }
 }

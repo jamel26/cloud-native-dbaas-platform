@@ -1,6 +1,9 @@
+// src/main/java/org/example/clouddbplatform/controllers/InvoiceController.java
 package org.example.clouddbplatform.controllers;
 
 import lombok.RequiredArgsConstructor;
+import org.example.clouddbplatform.dto.InvoiceDTO;
+import org.example.clouddbplatform.dto.InvoiceSimpleDTO;
 import org.example.clouddbplatform.entites.Invoice;
 import org.example.clouddbplatform.services.InvoiceService;
 import org.springframework.http.HttpHeaders;
@@ -13,14 +16,24 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/invoices")
 @RequiredArgsConstructor
+@CrossOrigin(origins = "*")
 public class InvoiceController {
+
     private final InvoiceService invoiceService;
 
+    // Angular expects instanceId, so return the "simple" DTO here
     @GetMapping("/user/{userId}")
-    public List<Invoice> getInvoicesByUser(@PathVariable Long userId) {
-        return invoiceService.getInvoicesByUser(userId);
+    public List<InvoiceSimpleDTO> getInvoicesByUser(@PathVariable Long userId) {
+        return invoiceService.getInvoicesDTOByUser(userId);
     }
 
+    // Optional: keep a detailed endpoint if you also need names/lines somewhere else
+    @GetMapping("/user/{userId}/detailed")
+    public List<InvoiceDTO> getInvoicesByUserDetailed(@PathVariable Long userId) {
+        return invoiceService.getInvoicesByUserDetailed(userId);
+    }
+
+    // If your UI doesn’t use this, you can later switch it to a DTO too
     @GetMapping("/{id}")
     public Invoice getInvoiceById(@PathVariable Long id) {
         return invoiceService.getInvoiceById(id);
@@ -33,20 +46,5 @@ public class InvoiceController {
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=invoice_" + id + ".pdf")
                 .contentType(MediaType.APPLICATION_PDF)
                 .body(pdfBytes);
-    }
-//
-//    @PostMapping("/{id}/send-email")
-//    public ResponseEntity<Void> sendInvoiceEmail(@PathVariable Long id) {
-//        invoiceService.sendInvoiceEmail(id);
-//        return ResponseEntity.ok().build();
-//    }
-    @PostMapping("/{invoiceId}/mark-paid")
-    public ResponseEntity<Void> markInvoicePaid(
-            @PathVariable Long invoiceId,
-            @RequestParam String provider,
-            @RequestParam String ref
-    ) {
-        invoiceService.markInvoicePaid(invoiceId, provider, ref);
-        return ResponseEntity.ok().build();
     }
 }

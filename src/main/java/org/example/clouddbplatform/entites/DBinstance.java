@@ -1,8 +1,6 @@
 package org.example.clouddbplatform.entites;
 
-import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
-import com.fasterxml.jackson.annotation.JsonInclude;
-import com.fasterxml.jackson.annotation.JsonManagedReference;
+import com.fasterxml.jackson.annotation.*;
 import jakarta.persistence.*;
 import jakarta.validation.constraints.NotEmpty;
 import lombok.AllArgsConstructor;
@@ -19,8 +17,9 @@ import java.util.List;
 @NoArgsConstructor
 @AllArgsConstructor
 @Entity
-@JsonIgnoreProperties(ignoreUnknown = true)
 @JsonInclude(JsonInclude.Include.NON_NULL)
+@JsonIgnoreProperties({ "hibernateLazyInitializer", "handler" })
+
 public class DBinstance {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -77,6 +76,7 @@ public class DBinstance {
 
     @ManyToOne
     @JoinColumn(name = "user_id")
+    @JsonIgnore
     private User owner;
 
     @ManyToMany(cascade = {CascadeType.PERSIST, CascadeType.MERGE})
@@ -85,12 +85,13 @@ public class DBinstance {
             joinColumns = @JoinColumn(name = "dbinstance_id"),
             inverseJoinColumns = @JoinColumn(name = "tag_id")
     )
+    @JsonIgnore
     private List<Tag> tags = new ArrayList<>();
 
 
 
     @OneToMany(mappedBy = "database", fetch = FetchType.LAZY)
-    @JsonManagedReference
+    @JsonIgnore
     private List<UsageRecord> usageRecords;
 
     // --- Getters and Setters ---

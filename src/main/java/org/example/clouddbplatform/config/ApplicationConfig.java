@@ -1,6 +1,7 @@
 package org.example.clouddbplatform.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.datatype.hibernate5.Hibernate5Module;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import org.example.clouddbplatform.Repositories.UserRepository;
 import org.example.clouddbplatform.entites.User;
@@ -40,6 +41,13 @@ public class ApplicationConfig {
             }
         };
     }
+    public class JacksonHibernateConfig {
+        @Bean
+        public Hibernate5Module hibernateModule() {
+            Hibernate5Module m = new Hibernate5Module();
+            m.enable(Hibernate5Module.Feature.SERIALIZE_IDENTIFIER_FOR_LAZY_NOT_LOADED_OBJECTS);
+            return m; // do NOT enable FORCE_LAZY_LOADING in APIs
+        }
 
-
+    }
 }

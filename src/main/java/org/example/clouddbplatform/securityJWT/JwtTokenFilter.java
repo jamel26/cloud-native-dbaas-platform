@@ -27,10 +27,10 @@ public class JwtTokenFilter extends OncePerRequestFilter {
     //    public JwtTokenFilter(JwtUtil jwtUtil) {
 //        this.jwtUtil = jwtUtil;
 //    }
-public JwtTokenFilter(JwtUtil jwtUtil, UserRepository userRepository) {
-    this.jwtUtil = jwtUtil;
-    this.userRepository = userRepository;
-}
+    public JwtTokenFilter(JwtUtil jwtUtil, UserRepository userRepository) {
+        this.jwtUtil = jwtUtil;
+        this.userRepository = userRepository;
+    }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)

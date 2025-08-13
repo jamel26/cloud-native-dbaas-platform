@@ -1,10 +1,11 @@
 package org.example.clouddbplatform.entites;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonManagedReference;
 import jakarta.persistence.*;
 import lombok.AllArgsConstructor;
 import lombok.NoArgsConstructor;
 
-import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -18,10 +19,15 @@ public class Invoice {
 
     private String number;
 
-    @ManyToOne
-    private User user; // ou Account, selon ton projet
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "user_id")
+    @JsonIgnoreProperties({ "password","ownedDatabases","invoices","hibernateLazyInitializer","handler" })
 
-    @ManyToOne
+    private User user;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "instance_id")
+    @JsonIgnoreProperties({ "owner","usageRecords","tags","hibernateLazyInitializer","handler" })
     private DBinstance instance;
 
     private LocalDateTime periodStart;
@@ -37,132 +43,72 @@ public class Invoice {
     private LocalDateTime dueDate;
     private LocalDateTime paidAt;
 
+    // NEW: to satisfy markInvoicePaid(paymentProvider, providerRef)
+    @Column(length = 64)
+    private String paymentProvider;     // e.g. "stripe", "paypal", "cash"
+
+    @Column(length = 128)
+    private String paymentReference;    // e.g. transaction id
+
     @Enumerated(EnumType.STRING)
     private BillingMode billingModeSnapshot;
 
     @Column(columnDefinition = "TEXT")
-    private String planSnapshot; // Plan JSON serialisé (si billingMode = PACK)
+    private String planSnapshot; // Plan JSON serialized (if billingMode = PACK)
 
-    @OneToMany(mappedBy = "invoice", cascade = CascadeType.ALL)
+    @OneToMany(mappedBy = "invoice", cascade = CascadeType.ALL, orphanRemoval = true)
+    @JsonManagedReference
     private List<InvoiceLine> lines;
 
-    public Long getId() {
-        return id;
-    }
+    // ---- getters/setters ----
+    public Long getId() { return id; }
+    public void setId(Long id) { this.id = id; }
 
-    public void setId(Long id) {
-        this.id = id;
-    }
+    public String getNumber() { return number; }
+    public void setNumber(String number) { this.number = number; }
 
-    public String getNumber() {
-        return number;
-    }
+    public User getUser() { return user; }
+    public void setUser(User user) { this.user = user; }
 
-    public void setNumber(String number) {
-        this.number = number;
-    }
+    public DBinstance getInstance() { return instance; }
+    public void setInstance(DBinstance instance) { this.instance = instance; }
 
-    public User getUser() {
-        return user;
-    }
+    public LocalDateTime getPeriodStart() { return periodStart; }
+    public void setPeriodStart(LocalDateTime periodStart) { this.periodStart = periodStart; }
 
-    public void setUser(User user) {
-        this.user = user;
-    }
+    public LocalDateTime getPeriodEnd() { return periodEnd; }
+    public void setPeriodEnd(LocalDateTime periodEnd) { this.periodEnd = periodEnd; }
 
-    public DBinstance getInstance() {
-        return instance;
-    }
+    public double getTotal() { return total; }
+    public void setTotal(double total) { this.total = total; }
 
-    public void setInstance(DBinstance instance) {
-        this.instance = instance;
-    }
+    public String getCurrency() { return currency; }
+    public void setCurrency(String currency) { this.currency = currency; }
 
-    public LocalDateTime getPeriodStart() {
-        return periodStart;
-    }
+    public InvoiceStatus getStatus() { return status; }
+    public void setStatus(InvoiceStatus status) { this.status = status; }
 
-    public void setPeriodStart(LocalDateTime periodStart) {
-        this.periodStart = periodStart;
-    }
+    public LocalDateTime getCreatedAt() { return createdAt; }
+    public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
 
-    public LocalDateTime getPeriodEnd() {
-        return periodEnd;
-    }
+    public LocalDateTime getDueDate() { return dueDate; }
+    public void setDueDate(LocalDateTime dueDate) { this.dueDate = dueDate; }
 
-    public void setPeriodEnd(LocalDateTime periodEnd) {
-        this.periodEnd = periodEnd;
-    }
+    public LocalDateTime getPaidAt() { return paidAt; }
+    public void setPaidAt(LocalDateTime paidAt) { this.paidAt = paidAt; }
 
-    public double getTotal() {
-        return total;
-    }
+    public String getPaymentProvider() { return paymentProvider; }
+    public void setPaymentProvider(String paymentProvider) { this.paymentProvider = paymentProvider; }
 
-    public void setTotal(double total) {
-        this.total = total;
-    }
+    public String getPaymentReference() { return paymentReference; }
+    public void setPaymentReference(String paymentReference) { this.paymentReference = paymentReference; }
 
-    public String getCurrency() {
-        return currency;
-    }
+    public BillingMode getBillingModeSnapshot() { return billingModeSnapshot; }
+    public void setBillingModeSnapshot(BillingMode billingModeSnapshot) { this.billingModeSnapshot = billingModeSnapshot; }
 
-    public void setCurrency(String currency) {
-        this.currency = currency;
-    }
+    public String getPlanSnapshot() { return planSnapshot; }
+    public void setPlanSnapshot(String planSnapshot) { this.planSnapshot = planSnapshot; }
 
-    public InvoiceStatus getStatus() {
-        return status;
-    }
-
-    public void setStatus(InvoiceStatus status) {
-        this.status = status;
-    }
-
-    public LocalDateTime getCreatedAt() {
-        return createdAt;
-    }
-
-    public void setCreatedAt(LocalDateTime createdAt) {
-        this.createdAt = createdAt;
-    }
-
-    public LocalDateTime getDueDate() {
-        return dueDate;
-    }
-
-    public void setDueDate(LocalDateTime dueDate) {
-        this.dueDate = dueDate;
-    }
-
-    public LocalDateTime getPaidAt() {
-        return paidAt;
-    }
-
-    public void setPaidAt(LocalDateTime paidAt) {
-        this.paidAt = paidAt;
-    }
-
-    public BillingMode getBillingModeSnapshot() {
-        return billingModeSnapshot;
-    }
-
-    public void setBillingModeSnapshot(BillingMode billingModeSnapshot) {
-        this.billingModeSnapshot = billingModeSnapshot;
-    }
-
-    public String getPlanSnapshot() {
-        return planSnapshot;
-    }
-
-    public void setPlanSnapshot(String planSnapshot) {
-        this.planSnapshot = planSnapshot;
-    }
-
-    public List<InvoiceLine> getLines() {
-        return lines;
-    }
-
-    public void setLines(List<InvoiceLine> lines) {
-        this.lines = lines;
-    }
+    public List<InvoiceLine> getLines() { return lines; }
+    public void setLines(List<InvoiceLine> lines) { this.lines = lines; }
 }

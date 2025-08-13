@@ -2,13 +2,11 @@ package org.example.clouddbplatform.services;
 
 import lombok.RequiredArgsConstructor;
 import org.example.clouddbplatform.Repositories.PlanRepository;
-import org.example.clouddbplatform.entites.BillingMode;
 import org.example.clouddbplatform.entites.DBinstance;
 import org.example.clouddbplatform.entites.Plan;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
-import java.util.Optional;
 
 @Service
 @RequiredArgsConstructor
@@ -60,12 +58,13 @@ public class PlanServiceImpl implements PlanService {
 
     @Override
     public Plan getCurrentPlanForInstance(DBinstance instance) {
-        return null;
+        // If you later support plan history, resolve here.
+        return instance.getPlan();
     }
 
     @Override
     public double resolveOverageCpuPrice(Plan plan) {
-        return plan.getOverageCpuPricePerCoreHour(); // Supposé toujours avoir une valeur
+        return plan.getOverageCpuPricePerCoreHour();
     }
 
     @Override
@@ -77,5 +76,4 @@ public class PlanServiceImpl implements PlanService {
     public double resolveOverageStoragePrice(Plan plan) {
         return plan.getOverageStoragePricePerGbMonth();
     }
-
 }

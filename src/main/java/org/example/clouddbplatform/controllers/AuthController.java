@@ -57,7 +57,7 @@ public class AuthController {
                     user.getRole(),
                     user.getName());
 //                    user.getLastName(),
-                   // user.getPhoneNumber());
+            // user.getPhoneNumber());
             return ResponseEntity.status(HttpStatus.CREATED).body(response);
         } catch (IllegalStateException ex) {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(ex.getMessage());

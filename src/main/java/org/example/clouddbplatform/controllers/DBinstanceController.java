@@ -1,17 +1,17 @@
 package org.example.clouddbplatform.controllers;
 
+import org.example.clouddbplatform.dto.DBinstanceResponseDTO;
 import org.example.clouddbplatform.entites.DBinstance;
 import org.example.clouddbplatform.entites.User;
 import org.example.clouddbplatform.services.DBinstanceService;
-import org.example.clouddbplatform.dto.DBinstanceResponseDTO;
 import org.example.clouddbplatform.services.UserService;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
-import java.security.Principal;
 import java.util.List;
-import java.util.Optional;
 import java.util.stream.Collectors;
 
 @RestController
@@ -19,70 +19,91 @@ import java.util.stream.Collectors;
 @CrossOrigin(origins = "*")
 public class DBinstanceController {
 
-    @Autowired
-    private DBinstanceService service;
-    @Autowired
-    private UserService userService;
+    private final DBinstanceService dbinstanceService;
+    private final UserService userService;
 
-    @PostMapping("/provision")
-    public ResponseEntity<DBinstanceResponseDTO> provision(@RequestBody DBinstance dbInstance , Principal principal) throws Exception {
-        User user = userService.findByEmail(principal.getName());
-        dbInstance.setOwner(user);
-        DBinstance provisioned = service.provision(dbInstance);
-        DBinstanceResponseDTO response = service.buildInstanceResponse(provisioned);
-        return ResponseEntity.ok(response); // ✅ Return enriched response
+    public DBinstanceController(DBinstanceService dbinstanceService, UserService userService) {
+        this.dbinstanceService = dbinstanceService;
+        this.userService = userService;
     }
 
+    @PostMapping("/provision")
+    public ResponseEntity<DBinstanceResponseDTO> provision(@RequestBody DBinstance dbInstance,
+                                                           Authentication authentication) throws Exception {
+        String email = authentication.getName();
+        User user = userService.findByEmail(email);
+        dbInstance.setOwner(user);
+
+        DBinstance provisioned = dbinstanceService.provision(dbInstance);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(dbinstanceService.buildInstanceResponse(provisioned));
+    }
 
     @GetMapping("/getAllInstances")
-    public ResponseEntity<List<DBinstanceResponseDTO>> getAllInstances(Principal principal) {
-        User user = userService.findByEmail(principal.getName());
-        List<DBinstanceResponseDTO> responses = user.getOwnedDatabases().stream()
-                .filter(instance -> instance.getDeletedAt() == null) // Filter out soft-deleted instances
-                .map(service::buildInstanceResponse)
+    public ResponseEntity<List<DBinstanceResponseDTO>> getAllInstances(Authentication authentication) {
+        String email = authentication.getName();
+        // Prefer repository query to avoid N+1
+        List<DBinstanceResponseDTO> responses = dbinstanceService
+                .getAllInstancesForOwner(email)
+                .stream()
+                .map(dbinstanceService::buildInstanceResponse)
                 .collect(Collectors.toList());
+
         return ResponseEntity.ok(responses);
     }
 
-
-    @GetMapping("/getInstanceById/{id}")
-    public ResponseEntity<Optional<DBinstance>> getInstanceById(@PathVariable Long id) {
-        Optional<DBinstance> instance = service.getInstanceById(id);
-        return instance.isPresent() ? ResponseEntity.ok(instance) : ResponseEntity.notFound().build();
+    @GetMapping("/{id}")
+    public ResponseEntity<DBinstanceResponseDTO> getInstanceById(@PathVariable Long id, Authentication authentication) {
+        String email = authentication.getName();
+        DBinstance instance = dbinstanceService.findUserInstanceById(id, email)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "Instance not found or not owned by user."));
+        return ResponseEntity.ok(dbinstanceService.buildInstanceResponse(instance));
     }
 
-    @PutMapping("/updateInstance/{id}")
-    public ResponseEntity<DBinstance> updateInstance(@PathVariable Long id, @RequestBody DBinstance updated) {
-        DBinstance updatedInstance = service.updateInstance(id, updated);
-        return ResponseEntity.ok(updatedInstance);
+    @PutMapping("/{id}")
+    public ResponseEntity<DBinstanceResponseDTO> updateInstance(@PathVariable Long id,
+                                                                @RequestBody DBinstance updated,
+                                                                Authentication authentication) {
+        String email = authentication.getName();
+        dbinstanceService.findUserInstanceById(id, email)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "Instance not found or not owned by user."));
+
+        DBinstance saved = dbinstanceService.updateInstance(id, updated);
+        return ResponseEntity.ok(dbinstanceService.buildInstanceResponse(saved));
     }
 
-    @DeleteMapping("/deleteInstance/{id}")
-    public ResponseEntity<Void> deleteInstance(@PathVariable Long id) {
-        service.deleteInstance(id);
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> deleteInstance(@PathVariable Long id, Authentication authentication) {
+        String email = authentication.getName();
+        dbinstanceService.findUserInstanceById(id, email)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "Instance not found or not owned by user."));
+
+        dbinstanceService.deleteInstance(id);
         return ResponseEntity.noContent().build();
     }
 
-    @GetMapping("/getInstanceResponse/{id}")
-    public ResponseEntity<DBinstanceResponseDTO> getInstanceResponse(@PathVariable Long id) {
-        Optional<DBinstance> instance = service.getInstanceById(id);
-        if (instance.isPresent()) {
-            DBinstanceResponseDTO response = service.buildInstanceResponse(instance.get());
-            return ResponseEntity.ok(response);
-        } else {
-            return ResponseEntity.notFound().build();
-        }
-    }
     @PutMapping("/stop/{id}")
-    public ResponseEntity<DBinstance> stopInstance(@PathVariable Long id) {
-        DBinstance stopped = service.scaleInstance(id, 0);
-        return ResponseEntity.ok(stopped);
+    public ResponseEntity<DBinstanceResponseDTO> stopInstance(@PathVariable Long id, Authentication authentication) {
+        String email = authentication.getName();
+        dbinstanceService.findUserInstanceById(id, email)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "Instance not found or not owned by user."));
+
+        DBinstance stopped = dbinstanceService.scaleInstance(id, 0);
+        return ResponseEntity.ok(dbinstanceService.buildInstanceResponse(stopped));
     }
 
     @PutMapping("/start/{id}")
-    public ResponseEntity<DBinstance> startInstance(@PathVariable Long id) {
-        DBinstance started = service.scaleInstance(id, null); // null means restore previous value
-        return ResponseEntity.ok(started);
-    }
+    public ResponseEntity<DBinstanceResponseDTO> startInstance(@PathVariable Long id, Authentication authentication) {
+        String email = authentication.getName();
+        dbinstanceService.findUserInstanceById(id, email)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "Instance not found or not owned by user."));
 
+        DBinstance started = dbinstanceService.scaleInstance(id, null);
+        return ResponseEntity.ok(dbinstanceService.buildInstanceResponse(started));
+    }
 }

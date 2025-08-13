@@ -72,6 +72,8 @@ public class ApplicationSecurity {
                         .requestMatchers("/DataBase/api/billing/**").permitAll()
                         .requestMatchers("/DataBase/api/invoices/**").permitAll()
                         .requestMatchers("/DataBase/api/plans/**").permitAll()
+                        .requestMatchers("/error").permitAll()
+                        .requestMatchers("/api/invoices/**").permitAll()
 
 
 
