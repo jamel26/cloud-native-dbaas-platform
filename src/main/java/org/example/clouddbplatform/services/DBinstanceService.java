@@ -28,7 +28,7 @@ public class DBinstanceService implements IDBinstance {
     private static final Logger logger = LoggerFactory.getLogger(DBinstanceService.class);
 
     private static final String TERRAFORM_DIR = "/app/terraform";
-    private static final String INSTANCES_DIR = TERRAFORM_DIR + "/instances";
+    private static final String INSTANCES_DIR  = TERRAFORM_DIR + "/instances";
 
     private static final String KUBECONFIG_PATH = System.getenv("KUBECONFIG_PATH") != null
             ? System.getenv("KUBECONFIG_PATH")
@@ -63,6 +63,7 @@ public class DBinstanceService implements IDBinstance {
         dbInstance.setStatus(DatabaseStatus.PENDING);
         dbInstance.setCreatedAt(LocalDateTime.now());
 
+        // Resolve and persist tag entities first (so we can read the namespace tag reliably)
         if (dbInstance.getTags() != null && !dbInstance.getTags().isEmpty()) {
             List<Tag> resolvedTags = resolveAndPersistTags(dbInstance.getTags());
             dbInstance.setTags(resolvedTags);
@@ -72,17 +73,26 @@ public class DBinstanceService implements IDBinstance {
             throw new IllegalArgumentException("Database instance must have an owner.");
         }
 
-        logger.info("Provisioning DBinstance: name={}, type={}, replicaCount={}, firewallIps={}",
-                dbInstance.getName(), dbInstance.getType(), dbInstance.getReplicaCount(),
+        // Decide namespace from tag (or default)
+        String ns = extractNamespaceTag(dbInstance).orElse("default");
+        dbInstance.setNamespace(ns);
+
+        logger.info("Provisioning DBinstance: name={}, type={}, replicas={}, ns={}, firewallIps={}",
+                dbInstance.getName(), dbInstance.getType(), dbInstance.getReplicaCount(), ns,
                 dbInstance.getFirewallIps() != null ? dbInstance.getFirewallIps() : "none");
 
-        extractNamespaceTag(dbInstance).ifPresent(dbInstance::setNamespace);
+        // Save the DB row with chosen namespace
         DBinstance saved = repository.save(dbInstance);
 
         try {
+            // Ensure namespace exists ONCE (outside Terraform) — idempotent
+            ensureNamespaceExists(ns);
+
+            // Terraform apply in per-instance folder
             String instanceDir = instanceDirFor(saved.getName());
             provisionDatabaseWithTerraform(instanceDir, saved);
 
+            // Collect outputs (external endpoint), fallback to dynamic NodePort discovery if missing
             String outputJson = runTerraformCommandWithOutput(
                     new String[]{"terraform", "output", "-json"},
                     new File(instanceDir),
@@ -100,6 +110,7 @@ public class DBinstanceService implements IDBinstance {
             saved.setExternalEndpoint(externalEndpoint);
             saved.setConnectionString(buildConnectionString(saved, externalEndpoint));
 
+            // phpMyAdmin URL only for MySQL
             if (saved.getType() == DatabaseType.MYSQL && externalEndpoint != null) {
                 String phpMyAdminUrl = phpMyAdminBaseUrl +
                         "?db=" + saved.getName() +
@@ -146,12 +157,22 @@ public class DBinstanceService implements IDBinstance {
             throw new IllegalArgumentException("Changing database name is not supported due to Terraform state dependency");
         }
 
-        // merge then validate full entity
+        // Merge, re-derive namespace, validate
         applyUpdates(saved, inbound);
+
+        // Re-resolve namespace from tags if present, else keep current, else default
+        String ns = Optional.ofNullable(saved.getNamespace())
+                .filter(s -> !s.isBlank())
+                .orElseGet(() -> extractNamespaceTag(saved).orElse("default"));
+        saved.setNamespace(ns);
+
         validateInput(saved, false); // updating (allow replicas=0)
 
         saved.setStatus(DatabaseStatus.PENDING);
         DBinstance persisted = repository.save(saved);
+
+        // Ensure namespace exists before applying
+        ensureNamespaceExists(ns);
 
         applyTerraformVars(instanceDir, buildVars(persisted));
         persisted.setStatus(DatabaseStatus.ACTIVE);
@@ -215,6 +236,12 @@ public class DBinstanceService implements IDBinstance {
             db.setStatus(newReplicaCount == 0 ? DatabaseStatus.STOPPED : DatabaseStatus.ACTIVE);
             DBinstance saved = repository.save(db);
 
+            // Ensure ns exists (defensive)
+            String ns = Optional.ofNullable(saved.getNamespace())
+                    .filter(s -> !s.isBlank())
+                    .orElseGet(() -> extractNamespaceTag(saved).orElse("default"));
+            ensureNamespaceExists(ns);
+
             applyTerraformVars(instanceDir, buildVars(saved));
             return repository.save(saved);
         }).orElseThrow(() -> new RuntimeException("DBInstance not found with id " + id));
@@ -272,14 +299,19 @@ public class DBinstanceService implements IDBinstance {
         vars.put("db_name", db.getName());
         vars.put("db_type", db.getType().toString().toLowerCase());
         vars.put("db_username", db.getDbUsername());
-        vars.put("db_password", db.getDbPassword()); // pass to TF but scrub logs
+        vars.put("db_password", db.getDbPassword()); // passed to TF; we scrub logs elsewhere
         vars.put("storage_size", String.valueOf(db.getStorageSize()));
         vars.put("replica_count", String.valueOf(db.getReplicaCount()));
         vars.put("backup_enabled", String.valueOf(db.isBackupEnabled()));
         vars.put("storage_class", "longhorn");
         vars.put("expose_external", "true");
-        String namespace = extractNamespaceTag(db).orElse("default");
+
+        // Prefer persisted namespace, otherwise tag/default
+        String namespace = Optional.ofNullable(db.getNamespace())
+                .filter(s -> !s.isBlank())
+                .orElseGet(() -> extractNamespaceTag(db).orElse("default"));
         vars.put("namespace", namespace);
+
         vars.put("db_max_connections", String.valueOf(db.getMaxConnections() != null ? db.getMaxConnections() : 100));
 
         if (db.getFirewallIps() != null && !db.getFirewallIps().isEmpty()) {
@@ -305,7 +337,7 @@ public class DBinstanceService implements IDBinstance {
         Files.createDirectories(instPath);
 
         for (String f : List.of("main.tf", "variables.tf", "outputs.tf")) {
-            Path src = Paths.get(TERRAFORM_DIR, f);
+            Path src  = Paths.get(TERRAFORM_DIR, f);
             Path dest = instPath.resolve(f);
             Files.copy(src, dest, StandardCopyOption.REPLACE_EXISTING);
         }
@@ -415,7 +447,11 @@ public class DBinstanceService implements IDBinstance {
             if (nodeProcess.waitFor() != 0) throw new RuntimeException("Failed to get node IP address");
             String nodeIp = nodeOutput.toString().trim();
 
-            String namespace = extractNamespaceTag(dbInstance).orElse("default");
+            // Prefer persisted namespace, else tag/default
+            String namespace = Optional.ofNullable(dbInstance.getNamespace())
+                    .filter(s -> !s.isBlank())
+                    .orElseGet(() -> extractNamespaceTag(dbInstance).orElse("default"));
+
             String serviceName = dbInstance.getName();
 
             ProcessBuilder pbPort = new ProcessBuilder(
@@ -449,8 +485,8 @@ public class DBinstanceService implements IDBinstance {
         if (dbInstance.getType().equals(DatabaseType.POSTGRESQL)) {
             return String.format("psql -h %s -p %s -U %s -d %s", host, port, dbInstance.getDbUsername(), dbInstance.getName());
         } else {
-            // don't leak password; prompt with -p
-            return String.format("mysql -h %s -P %s -u %s -p %s", host, port, dbInstance.getDbUsername(), dbInstance.getName());
+            // Don't echo password; -p prompts, -D picks DB
+            return String.format("mysql -h %s -P %s -u %s -p -D %s", host, port, dbInstance.getDbUsername(), dbInstance.getName());
         }
     }
 
@@ -463,7 +499,12 @@ public class DBinstanceService implements IDBinstance {
         db.setBackupEnabled(updated.isBackupEnabled());
         if (updated.getFirewallIps() != null) db.setFirewallIps(updated.getFirewallIps());
         if (updated.getMaxConnections() != null) db.setMaxConnections(updated.getMaxConnections());
-        // Tags: optional — if you allow updating tags here, resolve them similarly
+
+        // If you want to allow updating tags at runtime:
+        if (updated.getTags() != null) {
+            db.setTags(resolveAndPersistTags(updated.getTags()));
+            // If tags changed, we might update namespace on save() later
+        }
     }
 
     private Optional<String> extractNamespaceTag(DBinstance dbInstance) {
@@ -471,6 +512,7 @@ public class DBinstanceService implements IDBinstance {
         return dbInstance.getTags().stream()
                 .filter(tag -> "namespace".equalsIgnoreCase(tag.getKey()))
                 .map(Tag::getValue)
+                .filter(v -> v != null && !v.isBlank())
                 .findFirst();
     }
 
@@ -491,6 +533,38 @@ public class DBinstanceService implements IDBinstance {
         }
         if (maxConnections > 1000) {
             throw new IllegalArgumentException("Max connections cannot exceed 1000.");
+        }
+    }
+
+    /** Ensure a namespace exists once (idempotent). Skips when 'default'. */
+    private void ensureNamespaceExists(String namespace) {
+        if (namespace == null || namespace.isBlank() || "default".equals(namespace)) return;
+
+        try {
+            // Check existence
+            ProcessBuilder check = new ProcessBuilder(
+                    "kubectl", "--kubeconfig=" + KUBECONFIG_PATH, "get", "ns", namespace
+            ).redirectErrorStream(true);
+            Process c = check.start();
+            int code = c.waitFor();
+            if (code == 0) {
+                logger.info("Namespace '{}' already exists.", namespace);
+                return;
+            }
+
+            // Create if missing
+            logger.info("Creating namespace '{}' ...", namespace);
+            ProcessBuilder create = new ProcessBuilder(
+                    "kubectl", "--kubeconfig=" + KUBECONFIG_PATH, "create", "ns", namespace
+            ).redirectErrorStream(true);
+            Process p = create.start();
+            int createCode = p.waitFor();
+            if (createCode != 0) {
+                throw new RuntimeException("Failed to create namespace '" + namespace + "'. Exit code: " + createCode);
+            }
+            logger.info("Namespace '{}' created.", namespace);
+        } catch (Exception e) {
+            throw new RuntimeException("Namespace ensure failed for '" + namespace + "': " + e.getMessage(), e);
         }
     }
 }

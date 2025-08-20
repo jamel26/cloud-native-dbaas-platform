@@ -74,6 +74,8 @@ public class ApplicationSecurity {
                         .requestMatchers("/DataBase/api/plans/**").permitAll()
                         .requestMatchers("/error").permitAll()
                         .requestMatchers("/api/invoices/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/DataBase/api/plans/**").permitAll()
+
 
 
 

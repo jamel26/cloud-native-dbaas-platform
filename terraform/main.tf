@@ -11,19 +11,16 @@ provider "kubernetes" {
   config_path = "/app/kubeconfig/config"
 }
 
-resource "kubernetes_namespace" "db_namespace" {
-  count = var.namespace == "default" ? 0 : 1
-
-  metadata {
-    name = var.namespace
-  }
-}
+/*
+  ❌ No kubernetes_namespace here.
+  Namespace is ensured/created by the backend. Multiple instances can share it safely.
+*/
 
 locals {
   db_image = (
   var.db_type == "postgresql" ? "postgres:${var.image_tag}" :
   var.db_type == "mysql"      ? "mysql:${var.image_tag}" :
-  var.db_type == "mongodb"    ? "mongo:${var.image_tag}" :
+  var.db_type == "mongodb"    ? "mongo:${var.image_tag}"  :
   ""
   )
 
@@ -61,9 +58,23 @@ locals {
   var.db_type == "mongodb"    ? "/data/db" :
   "/data"
   )
+
+  # ✅ Enforce max connections via real server args (works for official images)
+  db_args = (
+  var.db_type == "postgresql" ? [
+    "-c", "max_connections=${var.db_max_connections}",
+    "-c", "superuser_reserved_connections=3"
+  ] :
+  var.db_type == "mysql" ? [
+    "--max_connections=${var.db_max_connections}"
+  ] :
+  []
+  )
 }
 
+# -----------------------------
 # Deployment
+# -----------------------------
 resource "kubernetes_deployment" "db" {
   metadata {
     name      = var.db_name
@@ -94,6 +105,7 @@ resource "kubernetes_deployment" "db" {
           name  = var.db_name
           image = local.db_image
 
+          # Core credentials & database name
           env {
             name  = local.db_user_env
             value = var.db_username
@@ -105,24 +117,21 @@ resource "kubernetes_deployment" "db" {
           }
 
           env {
-            name  = "MYSQL_ROOT_PASSWORD"
-            value = "rootpass"
-          }
-
-          env {
             name  = local.db_name_env
             value = var.db_name
           }
-          # Inject max_connections only for MySQL or PostgreSQL
+
+          # MySQL needs a root password to start the official image
           dynamic "env" {
-            for_each = var.db_type == "postgresql" || var.db_type == "mysql" ? [1] : []
+            for_each = var.db_type == "mysql" ? [1] : []
             content {
-              name = var.db_type == "postgresql" ? "POSTGRES_MAX_CONNECTIONS" : "MYSQL_MAX_CONNECTIONS"
-              value = tostring(var.db_max_connections)
+              name  = "MYSQL_ROOT_PASSWORD"
+              value = "rootpass"
             }
           }
 
-
+          # ✅ Apply max connections using server args
+          args = local.db_args
 
           port {
             container_port = local.db_port
@@ -146,7 +155,9 @@ resource "kubernetes_deployment" "db" {
   }
 }
 
+# -----------------------------
 # PVC
+# -----------------------------
 resource "kubernetes_persistent_volume_claim" "db_pvc" {
   metadata {
     name      = "${var.db_name}-pvc"
@@ -166,7 +177,9 @@ resource "kubernetes_persistent_volume_claim" "db_pvc" {
   }
 }
 
+# -----------------------------
 # Service
+# -----------------------------
 resource "kubernetes_service" "db" {
   metadata {
     name      = var.db_name
@@ -186,9 +199,14 @@ resource "kubernetes_service" "db" {
 
     type = var.expose_external ? "NodePort" : "ClusterIP"
   }
-
 }
+
+# -----------------------------
+# NetworkPolicy (only if firewall_ip provided)
+# -----------------------------
 resource "kubernetes_network_policy" "db_firewall" {
+  count = length(var.firewall_ip) > 0 ? 1 : 0
+
   metadata {
     name      = "${var.db_name}-firewall"
     namespace = var.namespace
@@ -220,5 +238,3 @@ resource "kubernetes_network_policy" "db_firewall" {
     }
   }
 }
-
-
