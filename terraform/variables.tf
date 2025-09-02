@@ -29,13 +29,13 @@ variable "storage_size" {
 }
 
 variable "backup_enabled" {
-  description = "Enable or disable backup functionality (not yet implemented)"
+  description = "Enable/disable Longhorn recurring backup label on the PVC"
   type        = bool
   default     = false
 }
 
 variable "storage_class" {
-  description = "Kubernetes storage class to use (e.g., local-path, standard)"
+  description = "Kubernetes storage class to use (e.g., longhorn, standard)"
   type        = string
   default     = "longhorn"
 }
@@ -45,21 +45,18 @@ variable "expose_external" {
   type        = bool
   default     = true
 }
+
 variable "db_max_connections" {
   description = "Maximum number of database connections"
   type        = number
   default     = 50
 }
 
-
-
-
 variable "firewall_ip" {
   description = "List of IPs or CIDR blocks allowed to access the DB"
   type        = list(string)
   default     = []
 }
-
 
 variable "namespace" {
   description = "Kubernetes namespace for isolating the resources"
@@ -71,4 +68,24 @@ variable "image_tag" {
   description = "Docker image tag to use (e.g., latest, 13-alpine)"
   type        = string
   default     = "latest"
+}
+
+# Your backend passes these; keep them declared (safe defaults)
+variable "node_selector_key" {
+  description = "Label key used to pin the DB pod to specific nodes"
+  type        = string
+  default     = ""
+}
+
+variable "node_selector_value" {
+  description = "Label value used to pin the DB pod to specific nodes"
+  type        = string
+  default     = ""
+}
+
+# Used to build external_endpoint output
+variable "external_ip" {
+  description = "External IP used for NodePort access (used in connection string)"
+  type        = string
+  default     = "10.9.21.70"
 }

@@ -8,32 +8,34 @@ terraform {
 }
 
 provider "kubernetes" {
+  # Your app sets KUBECONFIG in env; this path works for terraform CLI too
   config_path = "/app/kubeconfig/config"
 }
 
-/*
-  ❌ No kubernetes_namespace here.
-  Namespace is ensured/created by the backend. Multiple instances can share it safely.
-*/
-
+############################
+# locals
+############################
 locals {
+  # normalize namespace to DNS-1123 (lowercase, underscores -> dashes)
+  ns = lower(replace(trimspace(var.namespace), "_", "-"))
+
   db_image = (
   var.db_type == "postgresql" ? "postgres:${var.image_tag}" :
-  var.db_type == "mysql"      ? "mysql:${var.image_tag}" :
-  var.db_type == "mongodb"    ? "mongo:${var.image_tag}"  :
+  var.db_type == "mysql"      ? "mysql:${var.image_tag}"    :
+  var.db_type == "mongodb"    ? "mongo:${var.image_tag}"    :
   ""
   )
 
   db_user_env = (
   var.db_type == "postgresql" ? "POSTGRES_USER" :
-  var.db_type == "mysql"      ? "MYSQL_USER" :
+  var.db_type == "mysql"      ? "MYSQL_USER"    :
   var.db_type == "mongodb"    ? "MONGO_INITDB_ROOT_USERNAME" :
   ""
   )
 
   db_password_env = (
   var.db_type == "postgresql" ? "POSTGRES_PASSWORD" :
-  var.db_type == "mysql"      ? "MYSQL_PASSWORD" :
+  var.db_type == "mysql"      ? "MYSQL_PASSWORD"    :
   var.db_type == "mongodb"    ? "MONGO_INITDB_ROOT_PASSWORD" :
   ""
   )
@@ -46,20 +48,19 @@ locals {
   )
 
   db_port = (
-  var.db_type == "postgresql" ? 5432 :
-  var.db_type == "mysql"      ? 3306 :
+  var.db_type == "postgresql" ? 5432  :
+  var.db_type == "mysql"      ? 3306  :
   var.db_type == "mongodb"    ? 27017 :
   0
   )
 
   db_mount_path = (
   var.db_type == "postgresql" ? "/var/lib/postgresql/data" :
-  var.db_type == "mysql"      ? "/var/lib/mysql" :
-  var.db_type == "mongodb"    ? "/data/db" :
+  var.db_type == "mysql"      ? "/var/lib/mysql"           :
+  var.db_type == "mongodb"    ? "/data/db"                 :
   "/data"
   )
 
-  # ✅ Enforce max connections via real server args (works for official images)
   db_args = (
   var.db_type == "postgresql" ? [
     "-c", "max_connections=${var.db_max_connections}",
@@ -70,98 +71,38 @@ locals {
   ] :
   []
   )
+
+  # Safe nodeSelector map (uses trimspace → fixes your error)
+  node_selector_map = (
+  length(trimspace(var.node_selector_key)) > 0 && length(trimspace(var.node_selector_value)) > 0
+  ? tomap({ (var.node_selector_key) = var.node_selector_value })
+  : tomap({})
+  )
 }
 
-# -----------------------------
-# Deployment
-# -----------------------------
-resource "kubernetes_deployment" "db" {
+############################
+# Namespace (skip if "default")
+############################
+resource "kubernetes_namespace" "ns" {
+  count = local.ns == "default" ? 0 : 1
   metadata {
-    name      = var.db_name
-    namespace = var.namespace
-    labels = {
-      app = var.db_name
-    }
-  }
-
-  spec {
-    replicas = var.replica_count
-
-    selector {
-      match_labels = {
-        app = var.db_name
-      }
-    }
-
-    template {
-      metadata {
-        labels = {
-          app = var.db_name
-        }
-      }
-
-      spec {
-        container {
-          name  = var.db_name
-          image = local.db_image
-
-          # Core credentials & database name
-          env {
-            name  = local.db_user_env
-            value = var.db_username
-          }
-
-          env {
-            name  = local.db_password_env
-            value = var.db_password
-          }
-
-          env {
-            name  = local.db_name_env
-            value = var.db_name
-          }
-
-          # MySQL needs a root password to start the official image
-          dynamic "env" {
-            for_each = var.db_type == "mysql" ? [1] : []
-            content {
-              name  = "MYSQL_ROOT_PASSWORD"
-              value = "rootpass"
-            }
-          }
-
-          # ✅ Apply max connections using server args
-          args = local.db_args
-
-          port {
-            container_port = local.db_port
-          }
-
-          volume_mount {
-            name       = "db-storage"
-            mount_path = local.db_mount_path
-          }
-        }
-
-        volume {
-          name = "db-storage"
-
-          persistent_volume_claim {
-            claim_name = "${var.db_name}-pvc"
-          }
-        }
-      }
-    }
+    name = local.ns
   }
 }
 
-# -----------------------------
-# PVC
-# -----------------------------
+############################
+# PersistentVolumeClaim
+############################
 resource "kubernetes_persistent_volume_claim" "db_pvc" {
   metadata {
     name      = "${var.db_name}-pvc"
-    namespace = var.namespace
+    namespace = local.ns
+
+    # IMPORTANT: quote the dotted/slashed key
+    annotations = merge(
+      {},
+      var.backup_enabled ? { "recurring-job.longhorn.io/quickbackup" = "enabled" } : {}
+    )
   }
 
   spec {
@@ -177,51 +118,126 @@ resource "kubernetes_persistent_volume_claim" "db_pvc" {
   }
 }
 
-# -----------------------------
-# Service
-# -----------------------------
-resource "kubernetes_service" "db" {
+############################
+# Deployment
+############################
+resource "kubernetes_deployment" "db" {
   metadata {
     name      = var.db_name
-    namespace = var.namespace
+    namespace = local.ns
+    labels    = { app = var.db_name }
   }
 
   spec {
-    selector = {
-      app = var.db_name
+    replicas = var.replica_count
+
+    selector {
+      match_labels = { app = var.db_name }
     }
+
+    template {
+      metadata {
+        labels = { app = var.db_name }
+      }
+
+      spec {
+        node_selector = local.node_selector_map
+
+        container {
+          name  = var.db_name
+          image = local.db_image
+
+          env {
+            name  = local.db_user_env
+            value = var.db_username
+          }
+          env {
+            name  = local.db_password_env
+            value = var.db_password
+          }
+          env {
+            name  = local.db_name_env
+            value = var.db_name
+          }
+
+          # MySQL official image requires a root password
+          dynamic "env" {
+            for_each = var.db_type == "mysql" ? [1] : []
+            content {
+              name  = "MYSQL_ROOT_PASSWORD"
+              value = "rootpass"
+            }
+          }
+
+          args = local.db_args
+
+          port {
+            container_port = local.db_port
+          }
+
+          volume_mount {
+            name       = "db-storage"
+            mount_path = local.db_mount_path
+          }
+        }
+
+        volume {
+          name = "db-storage"
+          persistent_volume_claim {
+            claim_name = kubernetes_persistent_volume_claim.db_pvc.metadata[0].name
+          }
+        }
+      }
+    }
+  }
+
+  depends_on = [kubernetes_namespace.ns]
+}
+
+############################
+# Service
+############################
+resource "kubernetes_service" "db" {
+  metadata {
+    name      = var.db_name
+    namespace = local.ns
+  }
+
+  spec {
+    selector = { app = var.db_name }
 
     port {
       protocol    = "TCP"
       port        = local.db_port
       target_port = local.db_port
+      # node_port is omitted so K8s auto-assigns when type == NodePort
     }
 
     type = var.expose_external ? "NodePort" : "ClusterIP"
   }
+
+  depends_on = [kubernetes_namespace.ns]
 }
 
-# -----------------------------
-# NetworkPolicy (only if firewall_ip provided)
-# -----------------------------
+############################
+# NetworkPolicy (optional IP allowlist)
+############################
 resource "kubernetes_network_policy" "db_firewall" {
   count = length(var.firewall_ip) > 0 ? 1 : 0
 
   metadata {
     name      = "${var.db_name}-firewall"
-    namespace = var.namespace
+    namespace = local.ns
   }
 
   spec {
     pod_selector {
-      match_labels = {
-        app = var.db_name
-      }
+      match_labels = { app = var.db_name }
     }
-
     policy_types = ["Ingress"]
 
     ingress {
+      # multi-line nested blocks (fixes your earlier single-line block error)
       dynamic "from" {
         for_each = var.firewall_ip
         content {
@@ -237,4 +253,6 @@ resource "kubernetes_network_policy" "db_firewall" {
       }
     }
   }
+
+  depends_on = [kubernetes_namespace.ns]
 }
