@@ -1,91 +1,171 @@
+############################
+# Core DB settings
+############################
 variable "db_name" {
   description = "The name of the database instance (also used for resource naming)"
   type        = string
+  validation {
+    condition     = length(trimspace(var.db_name)) > 0
+    error_message = "db_name must be non-empty."
+  }
 }
 
 variable "db_type" {
-  description = "The type of the database: postgresql, mysql, or mongodb"
+  description = "Database type: postgresql, mysql, or mongodb"
   type        = string
+  validation {
+    condition = contains(
+      ["postgresql", "mysql", "mongodb"],
+      replace(replace(lower(var.db_type), "\"", ""), "\\", "")
+    )
+    error_message = "db_type must be one of: postgresql, mysql, mongodb."
+  }
 }
 
 variable "db_username" {
   description = "Username to access the database"
   type        = string
+  validation {
+    condition     = length(trimspace(var.db_username)) > 0
+    error_message = "db_username must be non-empty."
+  }
 }
 
 variable "db_password" {
   description = "Password to access the database"
   type        = string
+  sensitive   = true
+  validation {
+    condition     = length(trimspace(var.db_password)) > 0
+    error_message = "db_password must be non-empty."
+  }
 }
 
 variable "replica_count" {
-  description = "Number of pod replicas for high availability"
+  description = "Number of pod replicas"
   type        = number
+  default     = 1
+  validation {
+    condition     = var.replica_count >= 1
+    error_message = "replica_count must be >= 1."
+  }
 }
 
 variable "storage_size" {
-  description = "Storage size (in GB) for the Persistent Volume Claim"
+  description = "Storage size (Gi) for the PVC"
   type        = number
-}
-
-variable "backup_enabled" {
-  description = "Enable/disable Longhorn recurring backup label on the PVC"
-  type        = bool
-  default     = false
-}
-
-variable "storage_class" {
-  description = "Kubernetes storage class to use (e.g., longhorn, standard)"
-  type        = string
-  default     = "longhorn"
-}
-
-variable "expose_external" {
-  description = "Whether to expose the service externally via NodePort"
-  type        = bool
-  default     = true
+  default     = 1
+  validation {
+    condition     = var.storage_size >= 1
+    error_message = "storage_size must be at least 1 Gi."
+  }
 }
 
 variable "db_max_connections" {
-  description = "Maximum number of database connections"
+  description = "Maximum DB connections"
   type        = number
   default     = 50
+  validation {
+    condition     = var.db_max_connections >= 1
+    error_message = "db_max_connections must be >= 1."
+  }
 }
 
-variable "firewall_ip" {
-  description = "List of IPs or CIDR blocks allowed to access the DB"
-  type        = list(string)
-  default     = []
-}
-
+############################
+# Scheduling / placement
+############################
 variable "namespace" {
-  description = "Kubernetes namespace for isolating the resources"
+  description = "Kubernetes namespace"
   type        = string
   default     = "default"
 }
 
-variable "image_tag" {
-  description = "Docker image tag to use (e.g., latest, 13-alpine)"
-  type        = string
-  default     = "latest"
-}
-
-# Your backend passes these; keep them declared (safe defaults)
 variable "node_selector_key" {
-  description = "Label key used to pin the DB pod to specific nodes"
+  description = "Node label key to pin the pod (e.g. topology.kubernetes.io/zone)"
   type        = string
   default     = ""
 }
 
 variable "node_selector_value" {
-  description = "Label value used to pin the DB pod to specific nodes"
+  description = "Node label value to pin the pod (e.g. dc1)"
   type        = string
   default     = ""
 }
 
-# Used to build external_endpoint output
+############################
+# Storage / Longhorn
+############################
+variable "storage_class" {
+  description = "StorageClass name (e.g., longhorn)"
+  type        = string
+  default     = "longhorn"
+}
+
+variable "backup_enabled" {
+  description = "Enable Longhorn recurring backup label on the PVC"
+  type        = bool
+  default     = false
+}
+
+variable "backup_cron" {
+  description = "Backup cron expression (kept for service compatibility)"
+  type        = string
+  default     = "0 2 * * 0"
+}
+
+variable "backup_retain" {
+  description = "Number of backups to retain (kept for service compatibility)"
+  type        = number
+  default     = 7
+}
+
+variable "restore_from_backup_url" {
+  description = "Longhorn backup URL for restore flow"
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+############################
+# Networking
+############################
+variable "expose_external" {
+  description = "Expose the service externally via NodePort"
+  type        = bool
+  default     = true
+}
+
+variable "firewall_ip" {
+  description = "List of IPs/CIDR blocks allowed to access the DB (e.g. [\"10.0.0.1/32\"])"
+  type        = list(string)
+  default     = []
+}
+
+variable "db_port" {
+  description = "Override DB port; 0 => auto by db_type"
+  type        = number
+  default     = 0
+  validation {
+    condition     = var.db_port == 0 || (var.db_port >= 1 && var.db_port <= 65535)
+    error_message = "db_port must be 0 or a valid TCP port (1–65535)."
+  }
+}
+
 variable "external_ip" {
-  description = "External IP used for NodePort access (used in connection string)"
+  description = "External node IP used with NodePort (for connection string)"
   type        = string
   default     = "10.9.21.70"
+}
+
+############################
+# Image
+############################
+variable "image_tag" {
+  description = "Docker image tag to use (e.g., latest, 15-alpine)"
+  type        = string
+  default     = "latest"
+  validation {
+    condition     = length(trimspace(var.image_tag)) > 0
+    error_message = "image_tag must be non-empty."
+  }
 }

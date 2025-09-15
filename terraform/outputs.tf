@@ -1,3 +1,4 @@
+
 output "external_endpoint" {
   description = "The external IP and NodePort (used by backend for connection string)"
   value       = "${var.external_ip}:${try(kubernetes_service.db.spec[0].port[0].node_port, 0)}"

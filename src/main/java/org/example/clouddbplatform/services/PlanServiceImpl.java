@@ -1,4 +1,3 @@
-// src/main/java/org/example/clouddbplatform/services/PlanServiceImpl.java
 package org.example.clouddbplatform.services;
 
 import lombok.RequiredArgsConstructor;
@@ -19,10 +18,8 @@ import java.util.List;
 public class PlanServiceImpl implements PlanService {
 
     private final PlanRepository planRepository;
-    private final DBinstanceService dbinstanceService;   // used to provision/update TF resources
-    private final BillingService billingService;         // used to create invoices
-
-    // ---------- CRUD ----------
+    private final DBinstanceService dbinstanceService;
+    private final BillingService billingService;
 
     @Override
     public Plan createPlan(Plan plan) {
@@ -66,8 +63,6 @@ public class PlanServiceImpl implements PlanService {
                 .orElseThrow(() -> new IllegalArgumentException("Plan not found with ID: " + id));
     }
 
-    // ---------- Helpers ----------
-
     @Override
     public Plan getCurrentPlanForInstance(DBinstance instance) {
         return instance.getPlan();
@@ -88,8 +83,6 @@ public class PlanServiceImpl implements PlanService {
         return plan.getOverageStoragePricePerGbMonth();
     }
 
-    // ---------- Provision from plan (creates initial invoice) ----------
-
     @Override
     public DBinstance provisionInstanceFromPlan(Long planId, DBinstance seed) throws IOException {
         Plan plan = getPlanById(planId);
@@ -102,25 +95,25 @@ public class PlanServiceImpl implements PlanService {
 
         DBinstance inst = new DBinstance();
 
-        // Required fields from seed
+        // required
         inst.setName(seed.getName());
         inst.setType(seed.getType());
         inst.setDbUsername(seed.getDbUsername());
         inst.setDbPassword(seed.getDbPassword());
         inst.setOwner(seed.getOwner());
 
-        // Optional passthroughs
+        // optional passthroughs
         inst.setNamespace(seed.getNamespace());
         inst.setTags(seed.getTags());
         inst.setFirewallIps(seed.getFirewallIps());
         inst.setAvailabilityZone(seed.getAvailabilityZone());
         inst.setBackupEnabled(seed.isBackupEnabled());
 
-        // Billing mode + plan
+        // billing + plan
         inst.setPlan(plan);
         inst.setBillingMode(BillingMode.PACK);
 
-        // Infra sizing derived from plan (seed values override when > 0)
+        // sizing from plan (seed overrides if > 0)
         int replicas   = (seed.getReplicaCount() > 0) ? seed.getReplicaCount() : 1;
         int storageGi  = (seed.getStorageSize()  > 0) ? seed.getStorageSize()  : safeInt(plan.getIncludedStorageGb(), 10);
         int cpuCores   = safeInt(plan.getIncludedCpuCores(), 1);
@@ -131,18 +124,14 @@ public class PlanServiceImpl implements PlanService {
         inst.setStorageSize(storageGi);
         inst.setMaxConnections(maxConn);
 
-        // Provision (this sets createdAt internally)
         DBinstance provisioned = dbinstanceService.provision(inst);
 
-        // Create the initial invoice: from createdAt to end-of-month (fixed plan base, prorated)
         LocalDateTime start = provisioned.getCreatedAt();
         LocalDateTime end   = endOfMonth(start);
-        billingService.generateInvoice(provisioned, start, end); // plan snapshot is handled inside BillingService
+        billingService.generateInvoice(provisioned, start, end);
 
         return provisioned;
     }
-
-    // ---------- Change plan (optional prorated close) ----------
 
     @Override
     @Transactional
@@ -156,29 +145,19 @@ public class PlanServiceImpl implements PlanService {
                     ? instance.getLastInvoicedAt()
                     : instance.getCreatedAt();
             LocalDateTime now = LocalDateTime.now();
-            billingService.generateInvoice(instance, periodStart, now); // closes old plan period
+            billingService.generateInvoice(instance, periodStart, now);
             instance.setLastInvoicedAt(now);
         }
 
         instance.setPlan(newPlan);
         instance.setBillingMode(BillingMode.PACK);
-
-        // If you want to enforce infra changes immediately, compute new sizes and call dbinstanceService.updateInstance(...)
-
         return dbinstanceService.getInstanceById(instance.getIdDBinstance().longValue()).orElse(instance);
     }
 
-    // ---------- utils ----------
-
-    private static boolean isBlank(String s) {
-        return s == null || s.trim().isEmpty();
-    }
-
-    private static int safeInt(Number n, int def) {
-        return (n == null) ? def : n.intValue();
-    }
-
+    private static boolean isBlank(String s) { return s == null || s.trim().isEmpty(); }
+    private static int safeInt(Number n, int def) { return (n == null) ? def : n.intValue(); }
     private static LocalDateTime endOfMonth(LocalDateTime ref) {
-        return ref.with(TemporalAdjusters.lastDayOfMonth()).withHour(23).withMinute(59).withSecond(59).withNano(999_000_000);
+        return ref.with(TemporalAdjusters.lastDayOfMonth())
+                .withHour(23).withMinute(59).withSecond(59).withNano(999_000_000);
     }
 }

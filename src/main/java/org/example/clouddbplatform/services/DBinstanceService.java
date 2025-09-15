@@ -3,9 +3,12 @@ package org.example.clouddbplatform.services;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.example.clouddbplatform.Repositories.DatabaseInstanceRepository;
 import org.example.clouddbplatform.Repositories.TagRepository;
+import org.example.clouddbplatform.dto.BackupSettingsRequest;
+import org.example.clouddbplatform.dto.BackupInfoDTO;
 import org.example.clouddbplatform.dto.DBinstanceResponseDTO;
 import org.example.clouddbplatform.entites.*;
 import org.example.clouddbplatform.events.DBinstanceDeletedEvent;
+import org.example.clouddbplatform.integrations.LonghornClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -13,8 +16,8 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.io.*;
-import java.nio.charset.StandardCharsets;
+import java.io.File;
+import java.io.IOException;
 import java.nio.file.*;
 import java.time.LocalDateTime;
 import java.util.*;
@@ -23,9 +26,11 @@ import java.util.stream.Collectors;
 
 @Service
 public class DBinstanceService implements IDBinstance {
+
     private static final Pattern IP_CIDR_PATTERN = Pattern.compile(
             "^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\\.){3}"
                     + "([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])(/([0-9]|[1-2][0-9]|3[0-2]))?$");
+
     private static final Logger logger = LoggerFactory.getLogger(DBinstanceService.class);
 
     private static final String TERRAFORM_DIR = "/app/terraform";
@@ -38,22 +43,38 @@ public class DBinstanceService implements IDBinstance {
     @Value("${phpmyadmin.base-url}")
     private String phpMyAdminBaseUrl;
 
+    // Default backup schedule: Sunday 02:00, keep 7
+    @Value("${app.backup.cron:0 2 * * 0}")
+    private String defaultBackupCron;
+
+    @Value("${app.backup.retain:7}")
+    private Integer defaultBackupRetain;
+
+    /** Wrap a string for -var key="value" so Terraform parses spaces/specials safely. */
+    private static String tfQuote(String s) {
+        if (s == null) return "\"\"";
+        return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+    }
+
     private final DatabaseInstanceRepository repository;
     private final ObjectMapper objectMapper;
     private final TagRepository tagRepository;
     private final ApplicationEventPublisher eventPublisher;
     private final UserService userService;
+    private final LonghornClient longhorn;
 
     public DBinstanceService(DatabaseInstanceRepository repository,
                              ObjectMapper objectMapper,
                              TagRepository tagRepository,
                              ApplicationEventPublisher eventPublisher,
-                             UserService userService) {
+                             UserService userService,
+                             LonghornClient longhorn) {
         this.repository = repository;
         this.objectMapper = objectMapper;
         this.tagRepository = tagRepository;
         this.eventPublisher = eventPublisher;
         this.userService = userService;
+        this.longhorn = longhorn;
     }
 
     /* -------------------- Public API -------------------- */
@@ -68,18 +89,17 @@ public class DBinstanceService implements IDBinstance {
             List<Tag> resolvedTags = resolveAndPersistTags(dbInstance.getTags());
             dbInstance.setTags(resolvedTags);
         }
-
         if (dbInstance.getOwner() == null) {
             throw new IllegalArgumentException("Database instance must have an owner.");
         }
 
-        // namespace from tag (fallback to default)
         String ns = extractNamespaceTag(dbInstance).orElse("default");
         dbInstance.setNamespace(ns);
 
-        logger.info("Provisioning DBinstance: name={}, type={}, replicas={}, ns={}, firewallIps={}",
+        logger.info("Provisioning DBinstance: name={}, type={}, replicas={}, ns={}, firewallIps={}, backupEnabled={}, cron={}, retain={}",
                 dbInstance.getName(), dbInstance.getType(), dbInstance.getReplicaCount(), ns,
-                dbInstance.getFirewallIps() != null ? dbInstance.getFirewallIps() : "none");
+                dbInstance.getFirewallIps() != null ? dbInstance.getFirewallIps() : "none",
+                dbInstance.isBackupEnabled(), defaultBackupCron, defaultBackupRetain);
 
         DBinstance saved = repository.save(dbInstance);
 
@@ -88,6 +108,20 @@ public class DBinstanceService implements IDBinstance {
 
             String instanceDir = instanceDirFor(saved.getName());
             provisionDatabaseWithTerraform(instanceDir, saved);
+
+            // Capture the bound PV/Longhorn volume once for backup operations
+            try {
+                String pvName = resolveBoundPVName(ns, saved.getName() + "-pvc");
+                if (pvName != null && !pvName.isBlank()) {
+                    saved.setLonghornVolume(pvName);
+                    repository.save(saved);
+                    logger.info("Captured Longhorn volume (PV) for {}: {}", saved.getName(), pvName);
+                } else {
+                    logger.warn("PV name for PVC {}/{} not found right after provisioning.", ns, saved.getName() + "-pvc");
+                }
+            } catch (Exception e) {
+                logger.warn("Could not capture Longhorn PV name for {}: {}", saved.getName(), e.getMessage());
+            }
 
             // Collect outputs (external endpoint), fallback to dynamic NodePort discovery
             String outputJson = runTerraformCommandWithOutput(
@@ -109,7 +143,6 @@ public class DBinstanceService implements IDBinstance {
             saved.setExternalEndpoint(externalEndpoint);
             saved.setConnectionString(buildConnectionString(saved, externalEndpoint));
 
-            // phpMyAdmin URL only for MySQL
             if (saved.getType() == DatabaseType.MYSQL && externalEndpoint != null) {
                 String phpMyAdminUrl = phpMyAdminBaseUrl +
                         "?db=" + saved.getName() +
@@ -121,7 +154,9 @@ public class DBinstanceService implements IDBinstance {
             return repository.save(saved);
         } catch (Exception e) {
             logger.error("Provisioning failed for {}: {}", saved.getName(), e.getMessage(), e);
-            repository.delete(saved);
+            // IMPORTANT: do NOT hard-delete; keep row for FK integrity and troubleshooting
+            saved.setStatus(DatabaseStatus.FAILED);
+            repository.save(saved);
             throw new RuntimeException("Failed to provision database instance: " + e.getMessage(), e);
         }
     }
@@ -249,6 +284,142 @@ public class DBinstanceService implements IDBinstance {
         return repository.findByIdDBinstanceAndOwnerEmail(id, email);
     }
 
+    /**
+     * Update backup enable/disable + schedule/retention, then apply with Terraform.
+     */
+    @Transactional
+    public DBinstance updateBackupSettings(Long id, Boolean enabled, String cron, Integer retain) {
+        DBinstance db = repository.findById(id)
+                .orElseThrow(() -> new RuntimeException("DBInstance not found with id " + id));
+
+        if (enabled != null) db.setBackupEnabled(enabled);
+        String effectiveCron  = (cron   != null && !cron.isBlank()) ? cron   : defaultBackupCron;
+        Integer effectiveKeep = (retain != null && retain > 0)      ? retain : defaultBackupRetain;
+
+        String instanceDir = instanceDirFor(db.getName());
+        if (!Files.exists(Paths.get(instanceDir))) {
+            throw new RuntimeException("Terraform state directory not found for instance: " + db.getName());
+        }
+
+        db.setStatus(DatabaseStatus.PENDING);
+        DBinstance saved = repository.save(db);
+
+        Map<String, String> vars = buildVars(saved);
+        vars.put("backup_cron",   tfQuote(effectiveCron));   // cron needs quoting
+        vars.put("backup_retain", String.valueOf(effectiveKeep));
+
+        applyTerraformVars(instanceDir, vars);
+        saved.setStatus(DatabaseStatus.ACTIVE);
+        return repository.save(saved);
+    }
+
+    /**
+     * Restore an instance from a Longhorn backup URL.
+     * Terraform consumes var "restore_from_backup_url" to trigger a restore flow.
+     */
+    @Transactional
+    public DBinstanceResponseDTO restoreFromBackup(Long id, String backupUrl) {
+        if (backupUrl == null || backupUrl.isBlank()) {
+            throw new IllegalArgumentException("backupUrl is required");
+        }
+
+        DBinstance db = repository.findById(id)
+                .orElseThrow(() -> new RuntimeException("DBInstance not found with id " + id));
+
+        String instanceDir = instanceDirFor(db.getName());
+        if (!Files.exists(Paths.get(instanceDir))) {
+            throw new RuntimeException("Terraform state directory not found for instance: " + db.getName());
+        }
+
+        String ns = Optional.ofNullable(db.getNamespace())
+                .filter(s -> !s.isBlank())
+                .orElseGet(() -> extractNamespaceTag(db).orElse("default"));
+        ensureNamespaceExists(ns);
+
+        db.setStatus(DatabaseStatus.PENDING);
+        repository.save(db);
+
+        Map<String, String> vars = buildVars(db);
+        vars.put("restore_from_backup_url", tfQuote(backupUrl)); // pass only when restoring
+
+        logger.info("Restoring instance '{}' from backup URL: {}", db.getName(), backupUrl);
+        applyTerraformVars(instanceDir, vars);
+
+        // Refresh outputs
+        try {
+            String outputJson = runTerraformCommandWithOutput(
+                    new String[]{"terraform", "output", "-json"},
+                    new File(instanceDir),
+                    "Terraform output (post-restore)"
+            );
+            @SuppressWarnings("unchecked")
+            Map<String, Map<String, Object>> outputs = objectMapper.readValue(outputJson, Map.class);
+            String externalEndpoint = null;
+            if (outputs != null && outputs.get("external_endpoint") != null) {
+                Object v = outputs.get("external_endpoint").get("value");
+                if (v != null) externalEndpoint = String.valueOf(v);
+            }
+            if (externalEndpoint == null) {
+                externalEndpoint = resolveNodePort(db);
+            }
+
+            db.setExternalEndpoint(externalEndpoint);
+            db.setConnectionString(buildConnectionString(db, externalEndpoint));
+        } catch (Exception e) {
+            logger.warn("Failed to read outputs after restore for {}: {}", db.getName(), e.getMessage());
+        }
+
+        db.setStatus(DatabaseStatus.ACTIVE);
+        repository.save(db);
+        return new DBinstanceResponseDTO(db, db.getExternalEndpoint());
+    }
+
+    /* -------------------- NEW: Backups & Policy -------------------- */
+
+    /** Angular GET /{id}/backup-policy */
+    public BackupSettingsRequest getBackupPolicy(Long id) {
+        DBinstance db = repository.findById(id)
+                .orElseThrow(() -> new RuntimeException("DBInstance not found with id " + id));
+        BackupSettingsRequest r = new BackupSettingsRequest();
+        r.setEnabled(db.isBackupEnabled());
+        // We don't persist per-instance cron/retain; expose effective defaults
+        r.setCron(defaultBackupCron);
+        r.setRetain(defaultBackupRetain);
+        return r;
+    }
+
+    /** Angular GET /{id}/backups */
+    public List<BackupInfoDTO> listBackups(Long id) {
+        DBinstance db = repository.findById(id)
+                .orElseThrow(() -> new RuntimeException("DBInstance not found with id " + id));
+        String volume = ensureLonghornVolume(db);
+        return longhorn.listBackups(volume);
+    }
+
+    /** Angular POST /{id}/backups */
+    @Transactional
+    public BackupInfoDTO createBackup(Long id, String optionalName) {
+        DBinstance db = repository.findById(id)
+                .orElseThrow(() -> new RuntimeException("DBInstance not found with id " + id));
+        String volume = ensureLonghornVolume(db);
+
+        db.setStatus(DatabaseStatus.PENDING);
+        repository.save(db);
+
+        String snapshot = longhorn.createBackup(volume, optionalName);
+
+        db.setStatus(DatabaseStatus.ACTIVE);
+        repository.save(db);
+
+        // Return a minimal descriptor; UI can refresh the list to see full details/URL.
+        BackupInfoDTO dto = new BackupInfoDTO();
+        dto.setName(optionalName);
+        dto.setSnapshotName(snapshot);
+        dto.setUrl(null);
+        dto.setCreatedAt(null);
+        return dto;
+    }
+
     /* -------------------- Internal helpers -------------------- */
 
     private String instanceDirFor(String name) {
@@ -293,44 +464,49 @@ public class DBinstanceService implements IDBinstance {
 
     private Map<String, String> buildVars(DBinstance db) {
         Map<String, String> vars = new LinkedHashMap<>();
-        vars.put("db_name", db.getName());
-        vars.put("db_type", db.getType().toString().toLowerCase());
-        vars.put("db_username", db.getDbUsername());
-        vars.put("db_password", db.getDbPassword());
+
+        // strings (quoted)
+        vars.put("db_name", tfQuote(db.getName()));
+        vars.put("db_type", tfQuote(db.getType().toString().toLowerCase()));
+        vars.put("db_username", tfQuote(db.getDbUsername()));
+        vars.put("db_password", tfQuote(db.getDbPassword()));
+        vars.put("storage_class", tfQuote("longhorn"));
+
+        String namespace = Optional.ofNullable(db.getNamespace()).filter(s -> !s.isBlank())
+                .orElseGet(() -> extractNamespaceTag(db).orElse("default"));
+        vars.put("namespace", tfQuote(namespace));
+
+        String zone = Optional.ofNullable(db.getAvailabilityZone()).map(Enum::name)
+                .orElse("DC1").toLowerCase();
+        vars.put("node_selector_key", tfQuote("topology.kubernetes.io/zone"));
+        vars.put("node_selector_value", tfQuote(zone));
+
+        // numbers / bools (unquoted)
         vars.put("storage_size", String.valueOf(db.getStorageSize()));
         vars.put("replica_count", String.valueOf(db.getReplicaCount()));
-
-        // Keep Longhorn; the PVC gets labeled when backup_enabled=true (Terraform)
-        vars.put("backup_enabled", String.valueOf(db.isBackupEnabled()));
-        vars.put("storage_class", "longhorn");
+        vars.put("db_max_connections", String.valueOf(
+                db.getMaxConnections() != null ? db.getMaxConnections() : 100));
         vars.put("expose_external", "true");
 
-        String namespace = Optional.ofNullable(db.getNamespace())
-                .filter(s -> !s.isBlank())
-                .orElseGet(() -> extractNamespaceTag(db).orElse("default"));
-        vars.put("namespace", namespace);
+        // backup controls (cron must be quoted)
+        vars.put("backup_enabled", String.valueOf(db.isBackupEnabled()));
+        vars.put("backup_cron",   tfQuote(db.isBackupEnabled() ? defaultBackupCron : "0 2 * * 0"));
+        vars.put("backup_retain", String.valueOf(db.isBackupEnabled() ? defaultBackupRetain : 7));
 
-        vars.put("db_max_connections", String.valueOf(
-                db.getMaxConnections() != null ? db.getMaxConnections() : 100
-        ));
-
-        String zone = Optional.ofNullable(db.getAvailabilityZone())
-                .map(Enum::name)    // DC1 / DC2 / DC3
-                .orElse("DC1")
-                .toLowerCase();     // dc1 / dc2 / dc3
-
-        vars.put("node_selector_key",   "topology.kubernetes.io/zone");
-        vars.put("node_selector_value", zone);
-
+        // firewall list as HCL literal list
         if (db.getFirewallIps() != null && !db.getFirewallIps().isEmpty()) {
-            String jsonArray = db.getFirewallIps().stream()
+            String list = db.getFirewallIps().stream()
                     .filter(Objects::nonNull).map(String::trim).filter(ip -> !ip.isEmpty())
                     .map(ip -> "\"" + ip + "\"")
                     .collect(Collectors.joining(", ", "[", "]"));
-            vars.put("firewall_ip", jsonArray);
+            vars.put("firewall_ip", list);
         } else {
             vars.put("firewall_ip", "[]");
         }
+
+        // IMPORTANT: do NOT set restore_from_backup_url here.
+        // It’s only injected during an actual restore in restoreFromBackup(...) .
+
         return vars;
     }
 
@@ -377,7 +553,7 @@ public class DBinstanceService implements IDBinstance {
         try {
             ProcessBuilder pb = new ProcessBuilder(command);
             pb.directory(dir);
-            pb.environment().put("KUBECONFIG", KUBECONFIG_PATH); // for kubectl calls in ensureNamespaceExists
+            pb.environment().put("KUBECONFIG", KUBECONFIG_PATH);
             pb.redirectErrorStream(true);
             Process p = pb.start();
 
@@ -510,7 +686,7 @@ public class DBinstanceService implements IDBinstance {
                 .filter(tag -> "namespace".equalsIgnoreCase(tag.getKey()))
                 .map(Tag::getValue)
                 .filter(v -> v != null && !v.isBlank())
-                .map(v -> v.toLowerCase(Locale.ROOT).replaceAll("_", "-")) // normalize
+                .map(v -> v.toLowerCase(Locale.ROOT).replaceAll("_", "-"))
                 .findFirst();
     }
 
@@ -562,5 +738,41 @@ public class DBinstanceService implements IDBinstance {
         } catch (Exception e) {
             throw new RuntimeException("Namespace ensure failed for '" + namespace + "': " + e.getMessage(), e);
         }
+    }
+
+    /** Resolve PV name bound to a PVC (needed for Longhorn volume name). */
+    private String resolveBoundPVName(String namespace, String pvcName) {
+        try {
+            ProcessBuilder pb = new ProcessBuilder(
+                    "kubectl", "--kubeconfig=" + KUBECONFIG_PATH, "-n", namespace,
+                    "get", "pvc", pvcName, "-o", "jsonpath={.spec.volumeName}"
+            ).redirectErrorStream(true);
+            Process p = pb.start();
+            StringBuilder out = new StringBuilder();
+            try (Scanner sc = new Scanner(p.getInputStream())) {
+                while (sc.hasNextLine()) out.append(sc.nextLine());
+            }
+            if (p.waitFor() != 0) return null;
+            return out.toString().trim();
+        } catch (Exception e) {
+            logger.warn("Failed to resolve PV for PVC {}/{}: {}", namespace, pvcName, e.getMessage());
+            return null;
+        }
+    }
+
+    /** Ensure we know the Longhorn volume name (PV) for this instance; capture if missing. */
+    private String ensureLonghornVolume(DBinstance db) {
+        String vol = db.getLonghornVolume();
+        if (vol != null && !vol.isBlank()) return vol;
+
+        String ns = Optional.ofNullable(db.getNamespace()).filter(s -> !s.isBlank())
+                .orElseGet(() -> extractNamespaceTag(db).orElse("default"));
+        String pv = resolveBoundPVName(ns, db.getName() + "-pvc");
+        if (pv == null || pv.isBlank()) {
+            throw new RuntimeException("Cannot determine Longhorn volume (PV) for instance " + db.getName());
+        }
+        db.setLonghornVolume(pv);
+        repository.save(db);
+        return pv;
     }
 }

@@ -48,7 +48,7 @@ public class BillingServiceImpl implements BillingService {
 
     /** For TEST: run every 5 minutes. In prod, run monthly. */
     @Override
-    @Scheduled(cron = "0 */5 * * * ?")
+    @Scheduled(cron = "0 0 2 * * SUN")
     @Transactional
     public void generateMonthlyInvoices() {
         LocalDateTime now = LocalDateTime.now();

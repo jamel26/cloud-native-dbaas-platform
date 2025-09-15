@@ -70,6 +70,9 @@ public class DBinstance {
     private LocalDateTime lastInvoicedAt;
     private LocalDateTime terminatedAt;
 
+    @Column(name = "longhorn_volume", length = 200)
+    private String longhornVolume;
+
 
 
     // === RELATIONSHIPS ===
@@ -287,5 +290,11 @@ public class DBinstance {
         this.usageRecords = usageRecords;
     }
 
+    public String getLonghornVolume() {
+        return longhornVolume;
+    }
 
+    public void setLonghornVolume(String longhornVolume) {
+        this.longhornVolume = longhornVolume;
+    }
 }
