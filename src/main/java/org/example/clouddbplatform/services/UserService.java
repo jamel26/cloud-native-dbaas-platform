@@ -1,3 +1,4 @@
+// src/main/java/org/example/clouddbplatform/services/UserService.java
 package org.example.clouddbplatform.services;
 
 import jakarta.transaction.Transactional;
@@ -6,7 +7,9 @@ import org.example.clouddbplatform.dto.SignupRequest;
 import org.example.clouddbplatform.dto.UserResponse;
 import org.example.clouddbplatform.entites.User;
 import org.example.clouddbplatform.entites.UserRole;
+import org.example.clouddbplatform.events.UserApprovedEvent;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
@@ -22,6 +25,9 @@ public class UserService implements IUserService {
 
     @Autowired
     private PasswordEncoder passwordEncoder;
+
+    @Autowired
+    private ApplicationEventPublisher events;
 
     @Override
     public List<UserResponse> getPendingUsers() {
@@ -45,6 +51,9 @@ public class UserService implements IUserService {
         User user = userRepository.findById(id).orElseThrow();
         user.setApproved(true);
         userRepository.save(user);
+
+        // ✅ pass "this" as source + userId
+        events.publishEvent(new UserApprovedEvent(this, user.getId()));
     }
 
     @Override
@@ -70,7 +79,7 @@ public class UserService implements IUserService {
                 .phoneNumber(signupRequest.getPhoneNumber())
                 .password(passwordEncoder.encode(signupRequest.getPassword()))
                 .approved(false) // requires admin approval
-                .role(UserRole.valueOf(signupRequest.getRole())) // single source of truth
+                .role(UserRole.valueOf(signupRequest.getRole()))
                 .organizationName(signupRequest.getOrganizationName())
                 .build();
 

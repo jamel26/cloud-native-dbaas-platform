@@ -49,4 +49,9 @@ public class EmailNotificationService {
         }
         mailSender.send(message);
     }
+    // in EmailNotificationService
+    public void sendSimpleEmail(String to, String subject, String htmlBody) throws MessagingException {
+        sendInvoiceEmail(to, subject, htmlBody, null, null);
+    }
+
 }

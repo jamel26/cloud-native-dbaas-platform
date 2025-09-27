@@ -1,9 +1,6 @@
 package org.example.clouddbplatform.controllers;
 
-import org.example.clouddbplatform.dto.BackupSettingsRequest;
-import org.example.clouddbplatform.dto.BackupInfoDTO;
-import org.example.clouddbplatform.dto.DBinstanceResponseDTO;
-import org.example.clouddbplatform.dto.RestoreRequest;
+import org.example.clouddbplatform.dto.*;
 import org.example.clouddbplatform.entites.DBinstance;
 import org.example.clouddbplatform.entites.User;
 import org.example.clouddbplatform.services.DBinstanceService;
@@ -36,8 +33,9 @@ public class DBinstanceController {
     @PostMapping("/provision")
     public ResponseEntity<DBinstanceResponseDTO> provision(@RequestBody DBinstance dbInstance,
                                                            Authentication authentication) throws Exception {
-        String email = authentication.getName();
+        String email = requireEmail(authentication);
         User user = userService.findByEmail(email);
+        if (user == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found");
         dbInstance.setOwner(user);
 
         DBinstance provisioned = dbinstanceService.provision(dbInstance);
@@ -47,7 +45,7 @@ public class DBinstanceController {
 
     @GetMapping("/getAllInstances")
     public ResponseEntity<List<DBinstanceResponseDTO>> getAllInstances(Authentication authentication) {
-        String email = authentication.getName();
+        String email = requireEmail(authentication);
         List<DBinstanceResponseDTO> responses = dbinstanceService
                 .getAllInstancesForOwner(email)
                 .stream()
@@ -59,10 +57,7 @@ public class DBinstanceController {
     @GetMapping("/{id}")
     public ResponseEntity<DBinstanceResponseDTO> getInstanceById(@PathVariable Long id,
                                                                  Authentication authentication) {
-        String email = authentication.getName();
-        DBinstance instance = dbinstanceService.findUserInstanceById(id, email)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Instance not found or not owned by user."));
+        DBinstance instance = requireOwnedInstance(id, authentication);
         return ResponseEntity.ok(dbinstanceService.buildInstanceResponse(instance));
     }
 
@@ -70,22 +65,14 @@ public class DBinstanceController {
     public ResponseEntity<DBinstanceResponseDTO> updateInstance(@PathVariable Long id,
                                                                 @RequestBody DBinstance updated,
                                                                 Authentication authentication) {
-        String email = authentication.getName();
-        dbinstanceService.findUserInstanceById(id, email)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Instance not found or not owned by user."));
-
+        requireOwnedInstance(id, authentication);
         DBinstance saved = dbinstanceService.updateInstance(id, updated);
         return ResponseEntity.ok(dbinstanceService.buildInstanceResponse(saved));
     }
 
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> deleteInstance(@PathVariable Long id, Authentication authentication) {
-        String email = authentication.getName();
-        dbinstanceService.findUserInstanceById(id, email)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Instance not found or not owned by user."));
-
+        requireOwnedInstance(id, authentication);
         dbinstanceService.deleteInstance(id);
         return ResponseEntity.noContent().build();
     }
@@ -95,11 +82,7 @@ public class DBinstanceController {
     @PutMapping("/stop/{id}")
     public ResponseEntity<DBinstanceResponseDTO> stopInstance(@PathVariable Long id,
                                                               Authentication authentication) {
-        String email = authentication.getName();
-        dbinstanceService.findUserInstanceById(id, email)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Instance not found or not owned by user."));
-
+        requireOwnedInstance(id, authentication);
         DBinstance stopped = dbinstanceService.scaleInstance(id, 0);
         return ResponseEntity.ok(dbinstanceService.buildInstanceResponse(stopped));
     }
@@ -107,11 +90,8 @@ public class DBinstanceController {
     @PutMapping("/start/{id}")
     public ResponseEntity<DBinstanceResponseDTO> startInstance(@PathVariable Long id,
                                                                Authentication authentication) {
-        String email = authentication.getName();
-        dbinstanceService.findUserInstanceById(id, email)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Instance not found or not owned by user."));
-
+        requireOwnedInstance(id, authentication);
+        // null → keep current or minimum 1 as defined in service
         DBinstance started = dbinstanceService.scaleInstance(id, null);
         return ResponseEntity.ok(dbinstanceService.buildInstanceResponse(started));
     }
@@ -123,11 +103,7 @@ public class DBinstanceController {
     public ResponseEntity<DBinstanceResponseDTO> updateBackupPolicy(@PathVariable Long id,
                                                                     @RequestBody BackupSettingsRequest req,
                                                                     Authentication authentication) {
-        String email = authentication.getName();
-        dbinstanceService.findUserInstanceById(id, email)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Instance not found or not owned by user."));
-
+        requireOwnedInstance(id, authentication);
         DBinstance updated = dbinstanceService.updateBackupSettings(
                 id,
                 req.getEnabled(),
@@ -141,10 +117,7 @@ public class DBinstanceController {
     @GetMapping("/{id}/backup-policy")
     public ResponseEntity<BackupSettingsRequest> getBackupPolicy(@PathVariable Long id,
                                                                  Authentication authentication) {
-        String email = authentication.getName();
-        dbinstanceService.findUserInstanceById(id, email)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Instance not found or not owned by user."));
+        requireOwnedInstance(id, authentication);
         return ResponseEntity.ok(dbinstanceService.getBackupPolicy(id));
     }
 
@@ -154,10 +127,7 @@ public class DBinstanceController {
     @GetMapping("/{id}/backups")
     public ResponseEntity<List<BackupInfoDTO>> listBackups(@PathVariable Long id,
                                                            Authentication authentication) {
-        String email = authentication.getName();
-        dbinstanceService.findUserInstanceById(id, email)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Instance not found or not owned by user."));
+        requireOwnedInstance(id, authentication);
         return ResponseEntity.ok(dbinstanceService.listBackups(id));
     }
 
@@ -166,16 +136,8 @@ public class DBinstanceController {
     public ResponseEntity<BackupInfoDTO> createBackup(@PathVariable Long id,
                                                       @RequestBody(required = false) Map<String, Object> body,
                                                       Authentication authentication) {
-        String email = authentication.getName();
-        dbinstanceService.findUserInstanceById(id, email)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Instance not found or not owned by user."));
-
-        String name = null;
-        if (body != null && body.get("name") != null) {
-            Object v = body.get("name");
-            name = (v instanceof String) ? (String) v : String.valueOf(v);
-        }
+        requireOwnedInstance(id, authentication);
+        String name = extractString(body, "name");
         BackupInfoDTO created = dbinstanceService.createBackup(id, name);
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
@@ -186,16 +148,76 @@ public class DBinstanceController {
     public ResponseEntity<DBinstanceResponseDTO> restoreFromBackup(@PathVariable Long id,
                                                                    @RequestBody RestoreRequest req,
                                                                    Authentication authentication) {
-        String email = authentication.getName();
-        dbinstanceService.findUserInstanceById(id, email)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Instance not found or not owned by user."));
-
+        requireOwnedInstance(id, authentication);
         if (req.getBackupUrl() == null || req.getBackupUrl().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "backupUrl is required");
         }
-
         DBinstanceResponseDTO dto = dbinstanceService.restoreFromBackup(id, req.getBackupUrl());
         return ResponseEntity.ok(dto);
     }
+
+    /* ==================== Helpers ==================== */
+
+    private String requireEmail(Authentication authentication) {
+        if (authentication == null || authentication.getName() == null || authentication.getName().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        return authentication.getName();
+    }
+
+    private DBinstance requireOwnedInstance(Long id, Authentication authentication) {
+        String email = requireEmail(authentication);
+        return dbinstanceService.findUserInstanceById(id, email)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Instance not found or not owned by user."));
+    }
+
+    private String extractString(Map<String, Object> body, String key) {
+        if (body == null) return null;
+        Object v = body.get(key);
+        if (v == null) return null;
+        return (v instanceof String) ? (String) v : String.valueOf(v);
+    }
+    /* ==================== Snapshots (list / create / restore / delete) ==================== */
+
+    // GET /{id}/snapshots  — list volume snapshots (most-recent first)
+    @GetMapping("/{id}/snapshots")
+    public ResponseEntity<List<SnapshotInfoDTO>> listSnapshots(@PathVariable Long id,
+                                                               Authentication authentication) {
+        requireOwnedInstance(id, authentication);
+        return ResponseEntity.ok(dbinstanceService.listSnapshots(id));
+    }
+
+    // POST /{id}/snapshots  — create a point-in-time snapshot (fast, local)
+// optional body: { "name": "human-friendly-optional-name" }
+    @PostMapping("/{id}/snapshots")
+    public ResponseEntity<SnapshotInfoDTO> createSnapshot(@PathVariable Long id,
+                                                          @RequestBody(required = false) Map<String, Object> body,
+                                                          Authentication authentication) {
+        requireOwnedInstance(id, authentication);
+        String name = extractString(body, "name");
+        SnapshotInfoDTO created = dbinstanceService.createSnapshot(id, name);
+        return ResponseEntity.status(HttpStatus.CREATED).body(created);
+    }
+
+    // POST /{id}/snapshots/{name}/restore  — revert volume to a given snapshot (fast restore)
+    @PostMapping("/{id}/snapshots/{name}/restore")
+    public ResponseEntity<DBinstanceResponseDTO> restoreSnapshot(@PathVariable Long id,
+                                                                 @PathVariable("name") String snapshotName,
+                                                                 Authentication authentication) {
+        requireOwnedInstance(id, authentication);
+        DBinstanceResponseDTO dto = dbinstanceService.restoreSnapshot(id, snapshotName);
+        return ResponseEntity.ok(dto);
+    }
+
+    // DELETE /{id}/snapshots/{name}  — delete a snapshot by name
+    @DeleteMapping("/{id}/snapshots/{name}")
+    public ResponseEntity<Void> deleteSnapshot(@PathVariable Long id,
+                                               @PathVariable("name") String snapshotName,
+                                               Authentication authentication) {
+        requireOwnedInstance(id, authentication);
+        dbinstanceService.deleteSnapshot(id, snapshotName);
+        return ResponseEntity.noContent().build();
+    }
+
 }

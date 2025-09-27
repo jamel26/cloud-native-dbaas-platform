@@ -5,8 +5,6 @@ import org.example.clouddbplatform.entites.AvailabilityZone;
 import org.example.clouddbplatform.entites.DBinstance;
 import org.example.clouddbplatform.entites.DatabaseType;
 
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 @Data
@@ -15,7 +13,7 @@ public class DBinstanceResponseDTO {
     private String name;
     private String type;
     private String dbUsername;
-    private String dbPassword; // NOTE: still present to avoid breaking your current edit form
+    private String dbPassword; // TODO: remove later for security
     private Integer replicaCount;
     private Integer storageSize;
     private AvailabilityZone availabilityZone;
@@ -24,22 +22,29 @@ public class DBinstanceResponseDTO {
     private String status;
     private String createdAt;
 
-    private String externalEndpoint;
-    private String serverHost;       // NEW
-    private String serverPort;       // NEW
-    private String serverHostPort;   // NEW
+    private String externalEndpoint; // prefer value from entity/service
+    private String serverHost;
+    private String serverPort;
+    private String serverHostPort;
 
+    /**
+     * Prefer the connectionString already set by the service (e.g., in-cluster DNS),
+     * fallback to a safe default if it’s missing.
+     */
     private String connectionString;
+
+    // Prefer value precomputed and stored by the service
     private String phpMyAdminUrl;
+
     private Integer maxConnections;
     private String namespace;
 
-    public DBinstanceResponseDTO(DBinstance dbInstance, String externalEndpoint) {
+    public DBinstanceResponseDTO(DBinstance dbInstance, String externalEndpointFromService) {
         this.idDBinstance     = dbInstance.getIdDBinstance().longValue();
         this.name             = dbInstance.getName();
         this.type             = dbInstance.getType().toString();
         this.dbUsername       = dbInstance.getDbUsername();
-        this.dbPassword       = dbInstance.getDbPassword(); // consider removing for security later
+        this.dbPassword       = dbInstance.getDbPassword();
         this.replicaCount     = dbInstance.getReplicaCount();
         this.storageSize      = dbInstance.getStorageSize();
         this.availabilityZone = dbInstance.getAvailabilityZone();
@@ -50,51 +55,39 @@ public class DBinstanceResponseDTO {
         this.maxConnections   = dbInstance.getMaxConnections();
         this.namespace        = dbInstance.getNamespace();
 
-        this.externalEndpoint = externalEndpoint;
+        // Prefer what the service/entity has; fall back to the constructor arg; else null
+        String ext = firstNonBlank(dbInstance.getExternalEndpoint(), externalEndpointFromService);
+        this.externalEndpoint = ext;
 
-        // --- Derive host/port from externalEndpoint ---
-        String host = null;
-        String port = null;
-        if (externalEndpoint != null && !externalEndpoint.isBlank()) {
-            String[] parts = externalEndpoint.split(":");
-            host = parts.length >= 1 ? parts[0] : null;
-            // default port by engine if missing
+        // Derive host/port only for UI convenience
+        if (ext != null && !ext.isBlank()) {
+            String[] parts = ext.split(":");
             String defaultPort = (dbInstance.getType() == DatabaseType.POSTGRESQL) ? "5432" : "3306";
-            port = (parts.length >= 2 && parts[1] != null && !parts[1].isBlank()) ? parts[1] : defaultPort;
-        }
-        this.serverHost     = host;
-        this.serverPort     = port;
-        this.serverHostPort = (host != null && port != null) ? host + ":" + port : null;
-
-        // --- Build connection string (no password inline) ---
-        if (host != null && port != null) {
-            if (dbInstance.getType() == DatabaseType.POSTGRESQL) {
-                this.connectionString = String.format(
-                        "psql -h %s -p %s -U %s -d %s",
-                        host, port, dbInstance.getDbUsername(), dbInstance.getName()
-                );
-            } else {
-                this.connectionString = String.format(
-                        "mysql -h %s -P %s -u %s -p -D %s",
-                        host, port, dbInstance.getDbUsername(), dbInstance.getName()
-                );
-            }
-        }
-
-        // --- phpMyAdmin URL (for MySQL) including server & port ---
-        if (host != null && port != null && dbInstance.getType() == DatabaseType.MYSQL) {
-            // keep your current base; you can move this to a Spring property and set it on the entity in the service
-            String base = "http://10.9.21.70:30081";
-            String qs = String.format(
-                    "index.php?server=%s&port=%s&db=%s&pma_username=%s",
-                    URLEncoder.encode(host, StandardCharsets.UTF_8),
-                    URLEncoder.encode(port, StandardCharsets.UTF_8),
-                    URLEncoder.encode(dbInstance.getName(), StandardCharsets.UTF_8),
-                    URLEncoder.encode(dbInstance.getDbUsername(), StandardCharsets.UTF_8)
-            );
-            this.phpMyAdminUrl = base + "/" + qs;
+            this.serverHost = parts.length >= 1 ? parts[0] : null;
+            this.serverPort = (parts.length >= 2 && parts[1] != null && !parts[1].isBlank()) ? parts[1] : defaultPort;
+            this.serverHostPort = (serverHost != null && serverPort != null) ? serverHost + ":" + serverPort : null;
         } else {
-            this.phpMyAdminUrl = null;
+            this.serverHost = null;
+            this.serverPort = null;
+            this.serverHostPort = null;
         }
+
+        // Use the connectionString prepared by the service (DNS form). Fallback if missing.
+        if (dbInstance.getConnectionString() != null && !dbInstance.getConnectionString().isBlank()) {
+            this.connectionString = dbInstance.getConnectionString();
+        } else {
+            String ns = (this.namespace != null && !this.namespace.isBlank()) ? this.namespace : "default";
+            String servicePort = (dbInstance.getType() == DatabaseType.POSTGRESQL) ? "5432" : "3306";
+            this.connectionString = String.format("%s.%s.svc.cluster.local:%s", dbInstance.getName(), ns, servicePort);
+        }
+
+        // Prefer phpMyAdmin URL prepared by the service (so the base URL is configurable)
+        this.phpMyAdminUrl = dbInstance.getPhpMyAdminUrl();
+    }
+
+    private static String firstNonBlank(String a, String b) {
+        if (a != null && !a.isBlank()) return a;
+        if (b != null && !b.isBlank()) return b;
+        return null;
     }
 }
