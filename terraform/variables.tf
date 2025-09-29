@@ -41,6 +41,14 @@ variable "db_password" {
   }
 }
 
+# Only used for MySQL (for postStart ensure & admin)
+variable "db_root_password" {
+  description = "MySQL root password (used by postStart hook to ensure users/db each boot)"
+  type        = string
+  default     = "rootpass"
+  sensitive   = true
+}
+
 variable "replica_count" {
   description = "Number of pod replicas"
   type        = number
@@ -102,25 +110,26 @@ variable "storage_class" {
 }
 
 variable "backup_enabled" {
-  description = "Enable Longhorn recurring backup label on the PVC"
+  description = "Enable recurring Longhorn backups on the PVC"
   type        = bool
   default     = false
 }
 
 variable "backup_cron" {
-  description = "Backup cron expression (kept for service compatibility)"
+  description = "Backup cron expression (Longhorn recurring job on the PVC)"
   type        = string
   default     = "0 2 * * 0"
 }
 
 variable "backup_retain" {
-  description = "Number of backups to retain (kept for service compatibility)"
+  description = "Number of backups to retain"
   type        = number
   default     = 7
 }
 
+# Kept for service compatibility (restore is handled by your LonghornClient)
 variable "restore_from_backup_url" {
-  description = "Longhorn backup URL for restore flow"
+  description = "Longhorn backup URL for restore flow (handled in service)"
   type        = string
   default     = ""
   sensitive   = true

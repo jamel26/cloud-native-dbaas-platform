@@ -101,20 +101,31 @@ locals {
   : tomap({})
   )
 
-  # --- cleaned env values ---
+  # --- cleaned env values (used in postStart as well) ---
   db_username_clean = replace(replace(replace(trimspace(var.db_username), "\"",""), "\\",""), "'","")
   db_password_clean = replace(replace(replace(trimspace(var.db_password), "\"",""), "\\",""), "'","")
   db_name_env_clean = replace(replace(replace(trimspace(var.db_name),    "\"",""), "\\",""), "'","")
 
-  # Build env list
+  # Build env list (for mysql we also pass root password as var)
   env_vars_list = concat(
     length(local.db_user_env)     > 0 ? [{ name = local.db_user_env,     value = local.db_username_clean }] : [],
     length(local.db_password_env) > 0 ? [{ name = local.db_password_env, value = local.db_password_clean }] : [],
     length(local.db_name_env)     > 0 ? [{ name = local.db_name_env,     value = local.db_name_env_clean }] : [],
-    local.db_type_lc == "mysql" ? [{ name = "MYSQL_ROOT_PASSWORD", value = "rootpass" }] : []
+    local.db_type_lc == "mysql" ? [{ name = "MYSQL_ROOT_PASSWORD", value = var.db_root_password }] : []
   )
 
   env_vars = { for e in local.env_vars_list : e.name => e.value }
+
+  # --- Longhorn recurring backup schedule JSON (applied when enabled) ---
+  backup_sched_json = jsonencode([
+    {
+      name   = "tf-${local.name}"
+      task   = "backup"
+      cron   = var.backup_cron
+      retain = var.backup_retain
+      labels = {}
+    }
+  ])
 }
 
 ############################
@@ -132,9 +143,14 @@ resource "kubernetes_persistent_volume_claim" "db_pvc" {
   metadata {
     name      = "${local.name}-pvc"
     namespace = local.ns
+
+    # If backups are enabled, attach Longhorn recurring backup schedule via annotation.
     annotations = merge(
       {},
-      var.backup_enabled ? { "recurring-job.longhorn.io/quickbackup" = "enabled" } : {}
+      var.backup_enabled ? {
+        "recurring-job.longhorn.io/backup"     = local.backup_sched_json
+        "recurring-job.longhorn.io/quickbackup" = "enabled"
+      } : {}
     )
   }
 
@@ -160,7 +176,7 @@ resource "kubernetes_deployment" "db" {
     namespace = local.ns
     labels    = {
       app  = local.name
-      role = "db"            # <-- add role=db label at the Deployment level (optional)
+      role = "db"  # important for NetworkPolicy targeting
     }
   }
 
@@ -173,12 +189,13 @@ resource "kubernetes_deployment" "db" {
       metadata {
         labels = {
           app  = local.name
-          role = "db"        # <-- add role=db label to the Pods (required for the allow policy)
+          role = "db"
         }
       }
 
       spec {
         node_selector = local.node_selector_map
+        termination_grace_period_seconds = 60
 
         container {
           name  = local.name
@@ -196,6 +213,56 @@ resource "kubernetes_deployment" "db" {
           args = local.db_args
 
           port { container_port = local.db_port }
+
+          # --- Health probes (MySQL & others) ---
+          liveness_probe {
+            tcp_socket { port = local.db_port }
+            initial_delay_seconds = 30
+            period_seconds        = 10
+          }
+
+          readiness_probe {
+            tcp_socket { port = local.db_port }
+            initial_delay_seconds = 10
+            period_seconds        = 5
+          }
+
+          # --- Lifecycle hooks for MySQL idempotent user/database ensure ---
+          lifecycle {
+            # graceful stop helps Longhorn snapshots be clean
+            pre_stop {
+              exec {
+                command = [
+                  "sh", "-c",
+                  # Only for MySQL containers
+                  "[ -n \"$MYSQL_ROOT_PASSWORD\" ] && mysqladmin -uroot -p\"$MYSQL_ROOT_PASSWORD\" shutdown || true"
+                ]
+              }
+            }
+
+            post_start {
+              exec {
+                command = [
+                  "sh", "-c",
+                  join(" ", [
+                    # Run only for MySQL; wait for port, then ensure db/user/grants every boot.
+                    "[ -z \"$MYSQL_ROOT_PASSWORD\" ] && exit 0;",
+                    "for i in $(seq 1 60); do",
+                    "  mysqladmin ping -h 127.0.0.1 -uroot -p\"$MYSQL_ROOT_PASSWORD\" >/dev/null 2>&1 && break;",
+                    "  sleep 2;",
+                    "done;",
+                    "mysql -h 127.0.0.1 -uroot -p\"$MYSQL_ROOT_PASSWORD\"",
+                    "-e",
+                    "\"CREATE DATABASE IF NOT EXISTS \\`${local.db_name_env_clean}\\`;",
+                    "CREATE USER IF NOT EXISTS '${local.db_username_clean}'@'%' IDENTIFIED BY '${local.db_password_clean}';",
+                    "ALTER USER '${local.db_username_clean}'@'%' IDENTIFIED BY '${local.db_password_clean}';",
+                    "GRANT ALL PRIVILEGES ON \\`${local.db_name_env_clean}\\`.* TO '${local.db_username_clean}'@'%';",
+                    "FLUSH PRIVILEGES;\""
+                  ])
+                ]
+              }
+            }
+          }
 
           volume_mount {
             name       = "db-storage"
@@ -275,7 +342,7 @@ resource "kubernetes_network_policy" "db_firewall" {
 }
 
 #############################################
-# NetworkPolicy: allow phpMyAdmin to ALL DBs
+# NetworkPolicy: allow phpMyAdmin to ALL DBs (any namespace)
 #############################################
 resource "kubernetes_network_policy" "allow_phpmyadmin_to_all_db" {
   metadata {
@@ -295,8 +362,10 @@ resource "kubernetes_network_policy" "allow_phpmyadmin_to_all_db" {
     policy_types = ["Ingress"]
 
     ingress {
-      # Source: pods labeled app=phpmyadmin (same namespace)
+      # Source: pods labeled app=phpmyadmin in ANY namespace
+      # (namespace_selector {} matches all namespaces; ANDed with pod_selector)
       from {
+        namespace_selector {}
         pod_selector {
           match_labels = {
             app = "phpmyadmin"
@@ -309,11 +378,13 @@ resource "kubernetes_network_policy" "allow_phpmyadmin_to_all_db" {
         port     = 3306
         protocol = "TCP"
       }
+
       # PostgreSQL (keep if you support it)
       ports {
         port     = 5432
         protocol = "TCP"
       }
+
       # MongoDB (keep if you support it)
       ports {
         port     = 27017
@@ -324,3 +395,4 @@ resource "kubernetes_network_policy" "allow_phpmyadmin_to_all_db" {
 
   depends_on = [kubernetes_namespace.ns]
 }
+
